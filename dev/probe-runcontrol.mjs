@@ -52,12 +52,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const onDisk = (user, id) =>
   JSON.parse(fs.readFileSync(`${DATA}/users/${user}/sessions/${id}.json`, 'utf8'));
 
-// Re-runnable: claim the instance if it is fresh, otherwise just sign in.
-try {
-  await api('POST', '/api/setup', { username: 'prober', password: 'password-1' });
-} catch {
-  await api('POST', '/api/login', { username: 'prober', password: 'password-1' });
+/*
+ * Sign in the way this server wants. A fresh instance is claimed and a used one
+ * is logged in to. RSOperator's single-user mode signs a loopback caller in by
+ * itself and refuses both setup and login - it once failed every probe at this
+ * line - so there the probe carries on as whoever /api/session says it is.
+ */
+const who = await api('GET', '/api/session');
+if (!who.authenticated) {
+  await api('POST', who.needsSetup ? '/api/setup' : '/api/login', { username: 'prober', password: 'password-1' });
 }
+// The account whose files checks 2 and 3 read: 'operator' under single-user mode.
+const USER = who.authenticated ? who.user : 'prober';
 const EP = 'mock';
 await api('PUT', '/api/config', {
   endpoints: [{ id: EP, name: 'Mock', baseUrl: 'http://127.0.0.1:11435', kind: 'ollama' }],
@@ -105,7 +111,7 @@ await api('POST', '/api/roundtable/stop', {});
 console.log('  -> stop sent mid-generation');
 await sleep(3000);                       // let the aborted turn unwind
 
-const disk = onDisk('prober', rt.sessionId);
+const disk = onDisk(USER, rt.sessionId);
 const last = disk.entries.at(-1);
 console.log('  entries on disk      :', disk.entries.length);
 console.log('  last entry kind      :', last?.kind);
@@ -177,7 +183,7 @@ console.log('  -> cancel sent mid-stage');
 await sleep(4000);                       // let the aborted stage unwind
 const all6 = await api('GET', '/api/sessions');
 const pipe6 = all6.find((s) => s.id === pl.sessionId);
-const disk6 = onDisk('prober', pl.sessionId);
+const disk6 = onDisk(USER, pl.sessionId);
 console.log('  pipeline status (api) :', pipe6?.status);
 console.log('  pipeline status (disk):', disk6.status);
 console.log('  stages produced       :', disk6.entries.filter((e) => e.kind === 'participant').length, 'of 2');

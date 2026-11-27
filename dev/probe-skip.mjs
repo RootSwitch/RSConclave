@@ -39,8 +39,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const check = (l, ok, x) => { console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${l}`); if (!ok) { fails++; if (x) console.log('        ' + String(x).slice(0, 200)); } };
 
-try { await api('POST', '/api/setup', { username: 'prober', password: 'password-1' }); }
-catch { await api('POST', '/api/login', { username: 'prober', password: 'password-1' }); }
+/*
+ * Sign in the way this server wants. A fresh instance is claimed and a used one
+ * is logged in to. RSOperator's single-user mode signs a loopback caller in by
+ * itself and refuses both setup and login - it once failed every probe at this
+ * line - so there the probe carries on as whoever /api/session says it is.
+ */
+const who = await api('GET', '/api/session');
+if (!who.authenticated) {
+  await api('POST', who.needsSetup ? '/api/setup' : '/api/login', { username: 'prober', password: 'password-1' });
+}
 await api('PUT', '/api/config', { endpoints: [{ id: 'e1', name: 'Box', baseUrl: EP, kind: 'ollama' }] });
 const members = MODELS.map((m) => ({ endpointId: 'e1', model: m.trim() }));
 const consolidator = { ...members[0], template: '{{RESPONSES}}' };
