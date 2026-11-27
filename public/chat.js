@@ -30,8 +30,7 @@ const Chat = {
       ),
       el('div', { class: 'row', style: 'margin-bottom: 8px' },
         el('span', { class: 'badge' }, session.config.model),
-        el('a', { href: `/api/sessions/${session.id}/export.md`, download: '' }, el('button', {}, 'Export markdown')),
-        printViewButton(session),
+        exportControls(session),
         el('a', { href: `/api/sessions/${session.id}`, target: '_blank' }, el('button', {}, 'View JSON')),
         cloneButton(session),
         !App.isActiveSession() ? resumeButton(session.id) : null,
@@ -428,8 +427,18 @@ const Chat = {
           : summary ? `Summary - ${e.model ?? e.speaker}`
           : e.kind === 'user' ? e.speaker
           : (e.model ?? 'assistant');
+        /*
+         * Why a reply ended early, in the words the council and roundtable
+         * use and in the same place the roundtable puts it. Chat showed
+         * nothing, which a stopped or cut-off reply could get away with
+         * while its Continue button hinted at it - but a reply the server
+         * stopped for repeating itself has no Continue, and read as one
+         * that had simply ended.
+         */
+        const unfinished = e.kind === 'user' ? null : unfinishedReason(e);
         return el('div', { class: `bubble${mine ? ' mine' : ''}${e.kind === 'error' ? ' error' : ''}${summary ? ' consolidation' : ''}` },
-          el('div', { class: 'speaker' }, speaker),
+          el('div', { class: 'speaker' }, speaker,
+            unfinished ? el('span', { class: 'sev warn', title: unfinished.title }, unfinished.label) : null),
           textEl,
           e.kind === 'error' ? el('div', { class: 'error-text' }, e.error ?? 'error') : null,
           footer.length ? el('div', { class: 'stats row' }, ...footer) : null,

@@ -2,9 +2,21 @@
 // Run: node dev/mock-ollama.ts   (listens on 127.0.0.1:11435)
 // Streams canned tokens at ~30 tok/s, honors client abort, simulates model-load delay.
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 
 const PORT = Number(process.env.MOCK_PORT ?? 11435);
-const MODELS = ['mock-sage:30b', 'mock-scribe:13b', 'mock-jester:7b', 'mock-cutoff:7b'];
+const MODELS = ['mock-sage:30b', 'mock-scribe:13b', 'mock-jester:7b', 'mock-cutoff:7b', 'mock-looper:7b'];
+
+/*
+ * mock-looper's material: the README's own vocabulary, so the loop it writes
+ * swaps in a real word per line the way the loop that prompted the stop did
+ * ("If they say it's due to joy, ask for joy."). Real words matter - a loop
+ * built from random letters compresses worse than one built from English, and
+ * would test a different number than the one seen in the wild.
+ */
+const LOOP_WORDS = [...new Set(
+  readFileSync(new URL('../README.md', import.meta.url), 'utf8').toLowerCase().match(/[a-z]{4,}/g) ?? [],
+)];
 
 const LOREM =
   `As {model}, I have considered the question carefully. The core issue splits into three parts. ` +
@@ -54,6 +66,30 @@ const server = http.createServer(async (req, res) => {
 
     // simulate model load time on first token
     await sleep(1200);
+
+    /*
+     * A reasoning loop: a paragraph of ordinary reasoning, then one sentence
+     * with a different word each line, fast, in the separate thinking field.
+     * The client is expected to stop it (server/loopwatch.ts) somewhere past
+     * 50,000 characters. If nothing does, it gives up after 4,000 lines and
+     * answers, so a broken stop shows up as a finished turn, not a hang.
+     */
+    if (model.startsWith('mock-looper')) {
+      const think = (t: string) => res.write(JSON.stringify({ model, message: { role: 'assistant', content: '', thinking: t }, done: false }) + '\n');
+      think('The user wants ideas for what else could cause a per-flow cap and how to frame it for the ISP. '
+        + 'Start with what the tests rule out, then list what to check, then draft the message. ');
+      let count = 0;
+      for (let i = 0; i < 4000; i++) {
+        if (aborted) return;
+        const w = LOOP_WORDS[i % LOOP_WORDS.length];
+        think(`\n\nNeed maybe include "If they say it's due to ${w}, ask for ${w}." Good.`);
+        count++;
+        if (i % 25 === 0) await sleep(2);
+      }
+      res.write(JSON.stringify({ model, message: { role: 'assistant', content: 'Here is the answer.' }, done: false }) + '\n');
+      res.write(JSON.stringify({ model, message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop', eval_count: count, total_duration: count * 33e6 }) + '\n');
+      return res.end();
+    }
 
     // Two reasoning shapes on purpose: mock-sage puts <think> INLINE in
     // content (older templates); mock-scribe streams a SEPARATE thinking

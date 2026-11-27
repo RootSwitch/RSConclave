@@ -23,6 +23,7 @@ import type {
 } from './types.ts';
 import { DEFAULT_PERSONAS } from './types.ts';
 import { getModelInfo, streamChat } from './providers.ts';
+import { loopWatch } from './loopwatch.ts';
 import * as store from './store.ts';
 import * as rt from './roundtable.ts';
 import * as council from './council.ts';
@@ -363,7 +364,17 @@ async function runTurn(a: Active, opts: {
    * carried a hardcoded 'cancelled' to the council loop. Reproduced against
    * the real inference box, where mid-stream is where a Skip usually lands.
    */
-  const abortLabel = () => (a.skipRequested ? 'skipped' as const : 'cancelled' as const);
+  const abortLabel = () => (looped ? 'looping' as const
+    : a.skipRequested ? 'skipped' as const : 'cancelled' as const);
+  /*
+   * The third way a turn gets aborted: nobody pressed anything, its reasoning
+   * started repeating itself (see loopwatch.ts). Labelled 'looping' rather
+   * than 'cancelled' because the two mean opposite things to a council - a
+   * cancel stops the run, a loop is one member to move past - and to the
+   * reader, who should not think they stopped it.
+   */
+  const watch = loopWatch();
+  let looped = false;
 
   /*
    * Measure the prompt against the model's real window (explicit num_ctx beats
@@ -416,6 +427,10 @@ async function runTurn(a: Active, opts: {
       onDelta: (delta) => {
         a.liveChars = (a.liveChars ?? 0) + delta.length;
         broadcast('token', { entryId: entry.id, delta }, a.owner);
+        if (!looped && watch(delta)) {
+          looped = true;
+          a.abort?.abort();
+        }
       },
     });
     entry.text = baseText + result.text;
@@ -546,7 +561,13 @@ async function runCouncil(): Promise<void> {
     // council. Roundtable and pipeline already stopped on cancel - this one
     // carried on through every remaining member and then consolidated, which
     // is the opposite of what pressing Cancel looks like it should do.
-    if (entry.error === 'skipped') {
+    /*
+     * A member stopped for looping is moved past exactly like a skipped one.
+     * The flag is cleared on both, because a Skip pressed in the moment the
+     * loop stop fired loses to the 'looping' label and would otherwise still
+     * be pending when the next member starts.
+     */
+    if (entry.error === 'skipped' || entry.error === 'looping') {
       // Consumed here, not in skipMember: the flag has to survive until the
       // aborted turn has finished unwinding and labelled its entry.
       a.skipRequested = false;

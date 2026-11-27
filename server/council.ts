@@ -61,6 +61,14 @@ export function renderResponses(config: CouncilConfig, entries: TranscriptEntry[
 === END RESPONSE ===`);
       continue;
     }
+    // Ahead of the "used its whole budget reasoning" case below, which a
+    // reasoning-only looping entry would otherwise match and misdescribe.
+    if (entry?.error === 'looping') {
+      blocks.push(`=== RESPONSE FROM: ${m.model} ===
+(stopped - it had started repeating itself, so there is no answer from this member)
+=== END RESPONSE ===`);
+      continue;
+    }
     if (entry && entry.kind !== 'error' && answer) {
       // Labelled format, so a cancelled partial is included and marked rather
       // than reported as "no response" for text the user can see on screen.

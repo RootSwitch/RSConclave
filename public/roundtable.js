@@ -38,8 +38,7 @@ const Roundtable = {
         renameButton(session.id, () => App.session.title, (t) => { App.session.title = t; titleEl.textContent = t; }),
       ),
       el('div', { class: 'row', style: 'margin-bottom: 8px' },
-        el('a', { href: `/api/sessions/${session.id}/export.md`, download: '' }, el('button', {}, 'Export markdown')),
-        printViewButton(session),
+        exportControls(session),
         el('a', { href: `/api/sessions/${session.id}`, target: '_blank' }, el('button', {}, 'View JSON')),
         cloneButton(session),
         /*

@@ -41,7 +41,8 @@ stripping and the frontend is vanilla HTML/JS/CSS - nothing to compile, nothing 
 
 What carries across all four: **personas** are written once and layered onto any seat, models
 are **discovered from the endpoint** rather than typed, any session **forks** from any message,
-and every transcript **exports** as markdown - or opens in a **print view**: the whole session as
+and every transcript **exports** as markdown, with or without the models' reasoning and the
+prompt - or opens in a **print view**: the whole session as
 one document in your theme, to print or save as PDF, with the prompt, the reasoning or any single
 answer left out. It prints without the browser's header and footer, so the server's address stays
 off the page (in Firefox, while the print dialog's Margins setting is Default).
@@ -309,6 +310,28 @@ The choice is saved with presets and carried into clones and fork to chat.
 
 Ollama endpoints only. An OpenAI-compatible server has no `/api/show` to ask, so its seats show
 no box and send nothing.
+
+### When the reasoning loops
+
+A reasoning model sometimes falls into writing the same few lines over and over, and left alone
+it carries on until its output cap or its window stops it - on a large window, an hour of the box
+spent on nothing, with every later council member waiting. So the server watches each reply's
+reasoning and stops it once it is plainly repeating itself. The turn is marked **repeating**, its
+text is kept to read and copy, and it is left out of later context the way a cancelled turn is. A
+council moves on to the next member as if it had been skipped, and the consolidator is told this
+member was stopped; a chat simply waits for your next message.
+
+The measure is compression: every 4,000 characters of reasoning, the last 16,000 are gzipped.
+Below 6% of their size stops the reply at once; below 15% stops it once it has stayed there for
+32,000 characters. Reasoning that is going somewhere stays around 20% or more, a loop on one
+sentence lands near 1%, and the loop that prompted this - "If they say it's due to X, ask for X."
+with a new word each line, from a 27B model - near 11%. Replayed against 149 long answers from a
+bench of local models that finished on their own, it touches none of them; one dipped to 10.8% for
+12,000 characters and went on to a full score, which is what the wait is for.
+
+Only the reasoning is watched, never the answer. An answer can be legitimately repetitive - two
+hundred interface stanzas compress better than any loop - and a reply looping in its answer is on
+screen where Stop can reach it.
 
 ## Run and host
 

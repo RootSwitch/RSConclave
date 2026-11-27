@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+**A reply whose reasoning loops is stopped instead of running to the end of its
+window.** A 27B council member wrote "If they say it's due to X, ask for X."
+with a new word on each line for 60,000 tokens, and the only way out was Skip
+by hand; on a large window, left alone, a loop like that holds the box for an
+hour while every later member waits. The server now watches each reply's
+reasoning: every 4,000 characters it gzips the last 16,000, and stops the reply
+below 6% of their size at once, or below 15% once it has stayed there for
+32,000 characters. That loop sat at 11% and is stopped at about 30,000 tokens.
+Reasoning that is going somewhere stays around 20% or more; replayed against
+149 long answers from a bench of local models that finished on their own, the
+stop touches none of them, including one that dipped to 10.8% for 12,000
+characters and still scored full marks. The turn is marked **repeating**, its
+text is kept, and it stays out of later context; a council moves on to the next
+member as if it had been skipped and tells the consolidator that member was
+stopped. Only reasoning is watched - an answer of two hundred interface
+stanzas compresses better than any loop, and is meant to.
+
+**Chat, pipeline and roundtable exports can leave out the reasoning.** Only the
+council had the reasoning and prompt boxes beside its export, so a chat with a
+reasoning model could only be exported with every word it thought, although the
+server had accepted the option for every mode all along. Every mode now has the
+same export bar, and chat shows why a reply ended early - stopped, cut off, or
+repeating - in the same words the council and roundtable use.
+
+**A skipped council member's export said it had hit its output limit.** A member
+skipped by hand while still reasoning was exported as "nothing but reasoning -
+this turn hit its output limit", which reads as a budget to raise rather than a
+member you gave up on. The per-answer files now say how the turn actually ended,
+and the combined export marks a skipped member, which it did not mark at all.
+
 **Long prompts on large models no longer fail at five minutes.** A council of
 models too big for the card, given a 66K-token document, failed on every seat
 with "Cannot reach (endpoint): fetch failed" while the box was answering fine. Node's

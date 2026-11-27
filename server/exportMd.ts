@@ -145,6 +145,8 @@ export function sessionToMarkdown(
     // Marked for the same reason the UI marks it: an incomplete turn read as a
     // finished one in an exported transcript, with nothing to say otherwise.
     else if (e.error === 'cancelled') lines.push('> ⚠ stopped part-way - this turn is incomplete');
+    else if (e.error === 'skipped') lines.push('> ⚠ skipped part-way - this turn is incomplete');
+    else if (e.error === 'looping') lines.push('> ⚠ stopped because it had started repeating itself - this turn is incomplete');
     lines.push('');
     // A person's own words are never reasoning output; leave them exactly as
     // typed, tags and all.
@@ -194,7 +196,11 @@ export function councilToFiles(
     lines.push(`- Session: ${session.title}`);
     lines.push(`- Model: ${e.model ?? e.speaker}`);
     lines.push(`- Exported: ${session.updatedAt}`);
-    if (e.error) lines.push(`- ⚠ ${e.error === 'cancelled' ? 'stopped part-way - incomplete' : e.error}`);
+    if (e.error) {
+      lines.push(`- ⚠ ${e.error === 'cancelled' ? 'stopped part-way - incomplete'
+        : e.error === 'looping' ? 'stopped because it had started repeating itself - incomplete'
+          : e.error}`);
+    }
     // Hitting the output cap is not an error, but a reader comparing answers
     // has to know which ones were cut off rather than finished.
     if (e.truncated) lines.push('- ⚠ stopped at its output limit, not because it had finished');
@@ -223,10 +229,18 @@ export function councilToFiles(
      * dropped, that became a file with an empty Answer section and nothing to
      * explain it - which reads as a model that said nothing, rather than one
      * that was cut off before it got to the point.
+     *
+     * Said for how it actually ended. It used to say "hit its output limit"
+     * whatever happened, so a member skipped by hand at 60,000 tokens of
+     * reasoning was exported as one that ran out of budget.
      */
     if (!body.trim()) {
+      const why = e.error === 'looping' ? 'it was stopped when its reasoning started repeating itself'
+        : e.error === 'skipped' ? 'it was skipped before it wrote an answer'
+          : e.error === 'cancelled' ? 'it was stopped before it wrote an answer'
+            : 'this turn hit its output limit before writing an answer';
       lines.push(thinking.length
-        ? '_(nothing but reasoning - this turn hit its output limit before writing an answer.'
+        ? `_(nothing but reasoning - ${why}.`
           + (opts.reasoning === false ? ' Re-export with reasoning included to see how far it got.)_' : ')_')
         : '_(empty)_');
     } else {

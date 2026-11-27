@@ -852,6 +852,15 @@ function unfinishedReason(entry) {
       withStats: true,
     };
   }
+  // Stopped by the server, not by you - so it says what it saw. See
+  // server/loopwatch.ts for the measure.
+  if (entry.error === 'looping') {
+    return {
+      label: 'repeating',
+      title: 'Stopped because its reasoning had started repeating itself: the last 16,000 characters were compressing to a small fraction of their size, and stayed that way. The text is kept here to read and copy; it is not sent as context to later turns, and a consolidator is told this member was stopped.',
+      withStats: true,
+    };
+  }
   /*
    * A turn that stopped short is not a finished one, however ordinary the text
    * looks. It used to take the same green 'done' pill as a complete answer, so
@@ -2434,7 +2443,10 @@ init();
 
 /*
  * Export controls: the combined markdown every mode has, plus - for a council -
- * one file per answer in a zip.
+ * one file per answer in a zip. Every mode uses this bar. Only the council did
+ * at first, so a chat with a reasoning model could only be exported with every
+ * word of its reasoning, although the server had taken ?reasoning=0 for every
+ * mode all along.
  *
  * The zip exists because a ten-member run over a large document produces an
  * export too big to hand to a model in one piece, and because a consolidator

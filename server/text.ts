@@ -42,6 +42,7 @@ export function isFinishedTurn(e: TranscriptEntry): boolean {
 /** Speaker-label suffix marking a turn that was cut short; '' for a clean one. */
 export function incompleteNote(e: TranscriptEntry): string {
   if (e.error === 'cancelled') return ' (INCOMPLETE - CANCELLED PART-WAY)';
+  if (e.error === 'looping') return ' (INCOMPLETE - STOPPED, IT WAS REPEATING ITSELF)';
   // A dropped stream leaves a turn just as unfinished as a cancelled one, and
   // a consolidator reading it deserves to know it is judging half an answer.
   //
