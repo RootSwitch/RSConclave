@@ -657,7 +657,8 @@ const Council = {
       latest.set(round + '|' + e.memberIndex, e);
     }
     for (const e of latest.values()) {
-      const who = e.model || e.speaker;
+      const host = hostOf(session, e);
+      const who = (host ? `${host} · ` : '') + (e.model || e.speaker);
       const choice = e.error ? null : pickBallotOption(e.text, options);
       if (choice) counts.find((c) => c.option === choice).voters.push(who);
       else undecided.push(who);
@@ -733,7 +734,7 @@ const Council = {
         if (!afterUser.some((e) => e.memberIndex === i)) {
           this.cardsWrap.append(el('div', { class: 'card' },
             el('div', { class: 'card-header' },
-              el('span', { class: 'model-name' }, m.model),
+              el('span', { class: 'model-name' }, ...hostedModel(hostName(m.endpointId), m.model)),
               el('span', { class: 'badge' }, 'queued')),
             el('div', { class: 'card-body' })));
         }
@@ -743,7 +744,8 @@ const Council = {
       if (!cfg.skipConsolidation && !afterUser.some((e) => e.kind === 'consolidation')) {
         this.cardsWrap.append(el('div', { class: 'card consolidation' },
           el('div', { class: 'card-header' },
-            el('span', { class: 'model-name' }, `Consolidation - ${cfg.consolidator.model}`),
+            el('span', { class: 'model-name' }, 'Consolidation - ',
+              ...hostedModel(hostName(cfg.consolidator.endpointId), cfg.consolidator.model)),
             el('span', { class: 'badge' }, 'awaiting responses')),
           el('div', { class: 'card-body' })));
       }
@@ -816,7 +818,8 @@ const Council = {
 
     return el('div', { class: `card${isConsolidation ? ' consolidation' : ''}` },
       el('div', { class: 'card-header' },
-        el('span', { class: 'model-name' }, isConsolidation ? `Consolidation - ${entry.model}` : entry.model ?? entry.speaker),
+        el('span', { class: 'model-name' }, isConsolidation ? 'Consolidation - ' : null,
+          ...hostedModel(hostOf(session, entry), entry.model ?? entry.speaker)),
         el('span', { class: 'row' }, ...entryStatus(entry, complete), ...actions),
       ),
       body,

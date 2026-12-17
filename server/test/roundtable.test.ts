@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildMessages, buildSystemPrompt, nextSpeaker, stripSelfPrefix } from '../roundtable.ts';
+import { renderTranscriptText } from '../text.ts';
 import type { Participant, Persona, RoundtableConfig, TranscriptEntry } from '../types.ts';
 
 const alice: Participant = { id: 'a', name: 'Alice', endpointId: 'e', model: 'm1' };
@@ -121,4 +122,15 @@ test('stripSelfPrefix: a seat named with brackets strips both spellings', () => 
   assert.equal(stripSelfPrefix('C++', 'C++: reply'), 'reply');
   // a name that is nothing but brackets falls back to itself
   assert.equal(stripSelfPrefix('[]', '[]: reply'), 'reply');
+});
+
+// The bubble says which box a seat ran on; the other seats have no use for it.
+test('host: neither the seats nor the judge are told it', () => {
+  const entries = [
+    entry({ participantId: 'a', speaker: 'Alice', model: 'm1', host: 'workshop-box', text: 'Tabs.' }),
+    entry({ participantId: 'b', speaker: 'Bob', model: 'm2', host: 'attic-box', text: 'Spaces.' }),
+  ];
+  const sent = JSON.stringify(buildMessages(alice, config, entries, personas)) + renderTranscriptText(entries);
+  assert.ok(sent.includes('Tabs.') && sent.includes('Spaces.'));
+  assert.doesNotMatch(sent, /workshop-box|attic-box/);
 });

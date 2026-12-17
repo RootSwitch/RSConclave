@@ -82,7 +82,7 @@ const Roundtable = {
       ...participants.map((p) => {
         const bits = [];
         if (p.kind === 'human') bits.push('human');
-        else if (p.model) bits.push(p.model);
+        else if (p.model) bits.push(...[hostName(p.endpointId), p.model].filter(Boolean));
         const persona = personaName(p.personaId);
         if (persona) bits.push(`persona: ${persona}`);
         const row = el('div', { class: 'roster-row' },
@@ -503,10 +503,16 @@ const Roundtable = {
          */
         const unfinished = unfinishedReason(e);
 
+        // A seat left unnamed IS its model, so the host goes straight in front
+        // of it; a named one keeps its name first and the host joins the model.
+        const host = hostOf(session, e);
+        const named = e.model && e.speaker !== e.model;
         const bubble = el('div', { class: cls },
           el('div', { class: 'speaker' },
-            consolidation ? `Judge - ${e.speaker}` : e.speaker,
-            e.model && e.speaker !== e.model ? el('span', { class: 'model-tag' }, `  ${e.model}`) : null,
+            consolidation ? 'Judge - ' : null,
+            ...hostedModel(named ? '' : host, e.speaker),
+            named ? el('span', { class: 'model-tag' }, `  ${[host, e.model].filter(Boolean).join(' · ')}`) : null,
+            complete ? null : livePill(e),
             unfinished ? el('span', { class: 'sev warn', title: unfinished.title }, unfinished.label) : null,
           ),
           textEl,
@@ -540,7 +546,7 @@ const Roundtable = {
     if (st.phase === 'generating') {
       this.gateBar.append(el('div', { class: 'row' },
         el('span', { class: 'gen-indicator blink' },
-          st.waitingFirstToken ? `loading ${st.currentSpeaker} on remote box…` : `${st.currentSpeaker} is responding…`),
+          st.waitingFirstToken ? loadingText(st) : `${respondingText(st)}…`),
         (st.autoRemaining ?? 0) > 0 ? el('span', { class: 'muted' }, `auto: ${st.autoRemaining} more`) : null,
         el('span', { class: 'grow' }),
         (st.autoRemaining ?? 0) > 0

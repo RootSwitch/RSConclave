@@ -50,6 +50,7 @@ interface Active {
   skipRequested?: boolean;
   phase: RunState['phase'];
   currentSpeaker?: string;
+  currentHost?: string;
   waitingFirstToken: boolean;
   /*
    * Characters streamed so far in the turn being written, and which entry.
@@ -59,6 +60,8 @@ interface Active {
    * long reasoning run is the thing being watched.
    */
   liveChars?: number;
+  liveDeltas?: number;
+  liveSince?: number; // when its first token arrived, so a load is not charged to the rate
   liveEntryId?: string;
   contextPct?: number;
   contextTokens?: number;
@@ -139,6 +142,7 @@ export function getState(username: string): RunState {
     mode: active.session.mode,
     phase: active.phase,
     currentSpeaker: active.currentSpeaker,
+    currentHost: active.currentHost,
     autoRemaining: active.autoRemaining || undefined,
     waitingFirstToken: active.waitingFirstToken || undefined,
     contextPct: active.contextPct,
@@ -147,6 +151,8 @@ export function getState(username: string): RunState {
     contextLocal: active.contextLocal,
     lastError: active.lastError,
     generatedChars: active.phase === 'generating' ? active.liveChars || undefined : undefined,
+    generatedDeltas: active.phase === 'generating' ? active.liveDeltas || undefined : undefined,
+    generatingMs: active.phase === 'generating' && active.liveSince ? Date.now() - active.liveSince : undefined,
     generatingEntryId: active.phase === 'generating' ? active.liveEntryId : undefined,
   };
   if (active.session.mode === 'roundtable' && (active.phase === 'awaiting_gate' || active.phase === 'auto_stepping')) {
@@ -348,9 +354,12 @@ async function runTurn(a: Active, opts: {
   a.abort = new AbortController();
   a.phase = 'generating';
   a.currentSpeaker = opts.entrySeed.speaker;
+  a.currentHost = ep.name;
   a.waitingFirstToken = true;
   a.lastError = undefined;
   a.liveChars = 0;
+  a.liveDeltas = 0;
+  a.liveSince = undefined;
   a.liveEntryId = undefined;
   pushState();
 
@@ -401,7 +410,7 @@ async function runTurn(a: Active, opts: {
    * instead of going on to start a generation nobody is waiting for.
    */
   if (a.abort.signal.aborted) {
-    const stopped = opts.appendTo ?? addEntry({ ...opts.entrySeed, text: '' }, a);
+    const stopped = opts.appendTo ?? addEntry({ ...opts.entrySeed, host: ep.name, text: '' }, a);
     stopped.error = abortLabel();
     a.abort = null;
     a.waitingFirstToken = false;
@@ -410,7 +419,7 @@ async function runTurn(a: Active, opts: {
     return stopped;
   }
 
-  const entry = opts.appendTo ?? addEntry({ ...opts.entrySeed, text: '' }, a);
+  const entry = opts.appendTo ?? addEntry({ ...opts.entrySeed, host: ep.name, text: '' }, a);
   const baseText = opts.appendTo ? opts.appendTo.text : '';
   a.liveEntryId = entry.id;
   try {
@@ -421,11 +430,13 @@ async function runTurn(a: Active, opts: {
       params,
       signal: a.abort.signal,
       onFirstToken: () => {
+        a.liveSince = Date.now();
         a.waitingFirstToken = false;
         pushState();
       },
       onDelta: (delta) => {
         a.liveChars = (a.liveChars ?? 0) + delta.length;
+        a.liveDeltas = (a.liveDeltas ?? 0) + 1;
         broadcast('token', { entryId: entry.id, delta }, a.owner);
         if (!looped && watch(delta)) {
           looped = true;

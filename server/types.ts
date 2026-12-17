@@ -226,6 +226,13 @@ export interface TranscriptEntry {
   speaker: string; // participant name, 'User', 'Narrator', or model name (council)
   participantId?: string;
   model?: string;
+  /*
+   * The endpoint's name when this turn ran, so two boxes serving the same
+   * model can be told apart on screen. Recorded rather than looked up later: a
+   * judge's endpoint is in no config, and an endpoint can be renamed or
+   * deleted. For the reader only - nothing that builds a prompt uses it.
+   */
+  host?: string;
   memberIndex?: number; // council: which member slot this entry belongs to (-1 = consolidator)
   text: string;
   error?: string;
@@ -305,6 +312,7 @@ export interface RunState {
   mode?: SessionMode;
   phase: RunPhase;
   currentSpeaker?: string;
+  currentHost?: string; // the endpoint it is running on, by name
   nextSpeaker?: string;
   nextParticipantId?: string;
   autoRemaining?: number;
@@ -323,6 +331,13 @@ export interface RunState {
    * Set only while generating.
    */
   generatedChars?: number;
+  /*
+   * The same turn counted in stream frames, and how long ago its first one
+   * arrived: what the live tokens-per-second figure is made of. Elapsed time
+   * rather than a timestamp, because the browser's clock is not this one.
+   */
+  generatedDeltas?: number;
+  generatingMs?: number;
   generatingEntryId?: string;
   lastError?: string;
   // Set only in the state served to NON-owners: the box is mid-generation on

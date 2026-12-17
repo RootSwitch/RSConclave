@@ -159,10 +159,62 @@ function statsTitle(stats) {
     : undefined;
 }
 
-/** " · ~3.4k tok" on the entry being written now, from the run's live count. */
-function liveCount(entryId) {
-  if (entryId !== App.liveEntryId || !App.liveChars) return '';
-  return ` · ~${fmtK(Math.ceil(App.liveChars / 4))} tok`;
+/*
+ * Tokens in the turn being written, before anyone has counted them.
+ *
+ * Ollama streams close to one token per frame, so the frames are the better
+ * count. Against its own final eval_count, over three models writing prose and
+ * code, frames came out 3 to 14% low, where four characters per token ran
+ * from 31% low on code to 18% high on prose. A server that packs several
+ * tokens into a frame gives itself away by the size of them, and gets the
+ * character estimate instead.
+ */
+const TOKEN_SIZED_FRAME = 8; // characters; English averages 4 to 5 a token
+function liveTokens() {
+  if (!App.liveChars) return 0;
+  return App.liveDeltas && App.liveChars / App.liveDeltas <= TOKEN_SIZED_FRAME
+    ? App.liveDeltas
+    : Math.ceil(App.liveChars / 4);
+}
+
+/*
+ * "~42 tok/s" for the turn being written: its average since the first token,
+ * the same thing the finished line reports, so the two agree to within the
+ * estimate. Nothing for the first second, when one burst reads as hundreds.
+ */
+function liveRate() {
+  const tokens = liveTokens();
+  const ms = App.liveStart === null ? 0 : performance.now() - App.liveStart;
+  if (!tokens || ms < 1000) return '';
+  const rate = tokens / (ms / 1000);
+  return `~${rate.toFixed(rate < 10 ? 1 : 0)} tok/s`;
+}
+
+/** "~3.4k tok · ~42 tok/s", or as much of it as is known yet. */
+function liveLine() {
+  const tokens = liveTokens();
+  return tokens ? [`~${fmtK(tokens)} tok`, liveRate()].filter(Boolean).join(' · ') : '';
+}
+
+/** What the pill on an unfinished entry says, from the full text so far. */
+function livePillText(entryId, text) {
+  const line = entryId === App.liveEntryId ? liveLine() : '';
+  /*
+   * Nothing has arrived: the model is still loading or reading the prompt,
+   * which on a large one is minutes. "streaming" there contradicted the
+   * status line saying it was loading. No text but a live count is a page
+   * that has just reconnected, not a model that has not started.
+   */
+  if (!text && !line) return 'waiting';
+  // An open <think> with no close yet means the model is still reasoning -
+  // say so instead of the generic "streaming", which reads as the answer.
+  const state = text.includes('<think>') && !text.includes('</think>') ? 'reasoning' : 'streaming';
+  return line ? `${state} · ${line}` : state;
+}
+
+/** That pill. App.appendToken keeps it current between renders. */
+function livePill(entry) {
+  return el('span', { class: 'badge busy' }, livePillText(entry.id, entry.text));
 }
 
 /** Tokens per second for one turn, load time excluded where the provider says. */
@@ -697,6 +749,36 @@ function modelLabel(endpointId, model) {
   return ep?.aliases?.[model] || model;
 }
 
+/*
+ * Which box a turn ran on, for telling apart two that serve the same model.
+ *
+ * Empty with a single endpoint, where it would put the same word on every
+ * bubble. Screen only: exports and prompts never carry it, because the models
+ * have no use for it and a transcript you share should not name your machines.
+ */
+function hostName(endpointId) {
+  return App.config.endpoints.length > 1 ? endpointOf(endpointId)?.name ?? '' : '';
+}
+
+/** The host an entry ran on: recorded with it, or read off its seat for a turn older than that. */
+function hostOf(session, entry) {
+  if (App.config.endpoints.length < 2 || !entry.model) return '';
+  if (entry.host) return entry.host;
+  const c = session.config ?? {};
+  const seat = session.mode === 'roundtable' ? c.participants?.find((p) => p.id === entry.participantId)
+    : session.mode === 'pipeline' ? c.stages?.[entry.memberIndex]
+      : session.mode === 'chat' ? (entry.kind === 'consolidation' ? null : c)
+        : entry.kind === 'consolidation' ? c.consolidator : c.members?.[entry.memberIndex];
+  // The seat must still hold the model that answered. A consolidator can be
+  // swapped and run again, and a guess here would name the wrong machine.
+  return seat?.model === entry.model ? hostName(seat.endpointId) : '';
+}
+
+/** "workshop-box · model" as nodes, the host quieter; just the model when there is no host to name. */
+function hostedModel(host, model) {
+  return host ? [el('span', { class: 'host-tag' }, `${host} · `), model] : [model];
+}
+
 /**
  * Picker-ready [{id, label}] sorted by display name - which is the point of
  * aliases: rename "qwen3-coder:30b" to "Alibaba qwen3-coder" and it files
@@ -901,12 +983,7 @@ function entryStatus(entry, complete) {
     if (st) out.push(el('span', { class: 'stats', title: statsTitle(entry.stats) }, st));
     return out;
   }
-  if (!complete) {
-    // An open <think> with no close yet means the model is still reasoning -
-    // say so instead of the generic "streaming", which reads as the answer.
-    const reasoning = entry.text.includes('<think>') && !entry.text.includes('</think>');
-    return [el('span', { class: 'badge busy' }, (reasoning ? 'reasoning' : 'streaming') + liveCount(entry.id))];
-  }
+  if (!complete) return [livePill(entry)];
   const out = [el('span', { class: 'badge ok' }, 'done')];
   const s = statsLine(entry.stats, entry.text);
   if (s) out.push(el('span', { class: 'stats', title: statsTitle(entry.stats) }, s));
@@ -1551,6 +1628,8 @@ const App = {
   // The turn being written: characters so far, seeded from the server's count
   // on every state event and grown by each token. See RunState.generatedChars.
   liveChars: 0,
+  liveDeltas: 0,
+  liveStart: null, // performance.now() at its first token
   liveEntryId: null,
   modelInfoByEndpoint: {}, // endpointId -> { model: {contextLength, numCtx} }
   session: null, // session currently shown (active run or a loaded historical one)
@@ -1653,11 +1732,8 @@ const App = {
       // the card was stamped, before any tokens existed. It reads the FULL
       // text: with reasoning hidden, the visible text is exactly the part
       // with no <think> in it, and the pill would never say "reasoning" again.
-      const pill = node.closest('.card')?.querySelector('.badge.busy');
-      if (pill) {
-        pill.textContent = (full.includes('<think>') && !full.includes('</think>') ? 'reasoning' : 'streaming')
-          + liveCount(entryId);
-      }
+      const pill = node.closest('.card, .bubble')?.querySelector('.badge.busy');
+      if (pill) pill.textContent = livePillText(entryId, full);
     }
   },
 };
@@ -1981,6 +2057,17 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+/** "loading X on workshop-box…" - named only when there is more than one box to mean. */
+function loadingText(st) {
+  const host = App.config.endpoints.length > 1 ? st.currentHost : '';
+  return `loading ${st.currentSpeaker ?? 'model'} on ${host || 'remote box'}…`;
+}
+
+function respondingText(st) {
+  const host = App.config.endpoints.length > 1 ? st.currentHost : '';
+  return `${st.currentSpeaker ?? '…'} is responding${host ? ` on ${host}` : ''}`;
+}
+
 function renderStatus() {
   renderTitle();
   const strip = document.getElementById('status-strip');
@@ -1991,19 +2078,24 @@ function renderStatus() {
     strip.classList.remove('hidden');
     document.getElementById('status-phase').textContent = 'box busy - another user is generating';
     document.getElementById('context-meter-wrap').classList.add('hidden');
+    document.getElementById('reply-meter').classList.add('hidden');
     return;
   }
   strip.classList.toggle('hidden', !busy);
   if (!busy) return;
   let text = st.phase;
   if (st.phase === 'generating') {
-    text = st.waitingFirstToken
-      ? `loading ${st.currentSpeaker ?? 'model'} on remote box…`
-      : `${st.currentSpeaker ?? '…'} is responding`;
+    text = st.waitingFirstToken ? loadingText(st) : respondingText(st);
   } else if (st.phase === 'awaiting_gate') {
     text = `waiting - next: ${st.nextSpeaker ?? '?'}`;
   }
   document.getElementById('status-phase').textContent = text;
+  // Its own line, not part of the meter's label: a server whose window is
+  // unknown has no meter, and its speed is still worth watching.
+  const reply = st.phase === 'generating' ? liveLine() : '';
+  const replyEl = document.getElementById('reply-meter');
+  replyEl.textContent = reply && `reply ${reply}`;
+  replyEl.classList.toggle('hidden', !reply);
   const wrap = document.getElementById('context-meter-wrap');
   wrap.classList.toggle('hidden', st.contextPct === undefined);
   if (st.contextPct !== undefined) {
@@ -2013,7 +2105,7 @@ function renderStatus() {
      * prompt-only figure sat at 40% while a reply pushed the real total past
      * the window, which is the moment worth stopping it.
      */
-    const gen = st.phase === 'generating' ? Math.ceil(App.liveChars / 4) : 0;
+    const gen = st.phase === 'generating' ? liveTokens() : 0;
     const used = (st.contextTokens ?? 0) + gen;
     const pct = gen && st.contextWindow ? Math.round((used / st.contextWindow) * 100) : st.contextPct;
     const fill = document.getElementById('context-meter-fill');
@@ -2021,7 +2113,7 @@ function renderStatus() {
     fill.classList.toggle('warn', pct >= 90 && pct <= 100);
     fill.classList.toggle('crit', pct > 100);
     const label = document.getElementById('context-meter-label');
-    const base = `~${fmtK(used)} of ${fmtK(st.contextWindow)} ctx (${pct}%)` + (gen ? ` · reply ~${fmtK(gen)}` : '');
+    const base = `~${fmtK(used)} of ${fmtK(st.contextWindow)} ctx (${pct}%)`;
     if (pct > 100) {
       // Only Ollama quietly drops the oldest turns and answers anyway. Another
       // server's behaviour past its window is its own business, and claiming
@@ -2058,9 +2150,13 @@ function scheduleStatus() {
 function syncLive(state) {
   if (state.phase === 'generating') {
     App.liveChars = state.generatedChars ?? 0;
+    App.liveDeltas = state.generatedDeltas ?? 0;
+    App.liveStart = state.generatingMs === undefined ? null : performance.now() - state.generatingMs;
     App.liveEntryId = state.generatingEntryId ?? App.liveEntryId;
   } else {
     App.liveChars = 0;
+    App.liveDeltas = 0;
+    App.liveStart = null;
     App.liveEntryId = null;
   }
 }
@@ -2130,8 +2226,12 @@ function connectSse() {
     if (entryId !== App.liveEntryId) {
       App.liveEntryId = entryId;
       App.liveChars = 0;
+      App.liveDeltas = 0;
+      App.liveStart = null;
     }
     App.liveChars += delta.length;
+    App.liveDeltas++;
+    App.liveStart ??= performance.now();
     App.appendToken(entryId, delta);
     scheduleStatus();
   });

@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+**A reply's speed shows while it is being written.** Tokens per second only
+appeared once a turn had finished, so a model crawling in system RAM looked
+like any other until it was done, and a turn you stopped never showed a speed
+at all. The pill on the reply and the status panel in the sidebar now carry a
+live estimate beside the token count ("~1.2k tok · ~86 tok/s"), averaged from
+the first token so that loading the model is left out, and it survives a page
+reload mid-reply. Chat and roundtable bubbles had no pill; they have one now.
+The panel shows it for servers whose context window is unknown as well, which
+get no context meter.
+
+**The live token count is closer.** It was the text's length divided by four,
+which against the server's own final count ran from 31% low on code to 18% high
+on prose. Ollama sends close to one token per stream frame, so the count is now
+the frames, 3 to 14% low across the same replies. A server that packs several
+tokens into a frame still gets the old estimate.
+
+**Two hosts serving the same model can be told apart.** A council with one
+model on two boxes showed two cards under the same name. With more than one
+endpoint configured, its name now leads the model's on every bubble and card,
+in the ballot, and in "loading X on attic-box", which used to say "remote box".
+The host is recorded with each turn, so it stays right after an endpoint is
+renamed or deleted; older sessions read it from the seat where they can. It is
+for the screen only: no model is told it, and the markdown export, the
+per-answer files, and the print view leave it out. The session JSON has it.
+
+**A reply that has not started no longer says it is streaming.** A council card
+said "streaming" from the moment it was drawn, through minutes of loading, while
+the sidebar said the model was loading. It says "waiting" until the first token.
+
 **A reply whose reasoning loops is stopped instead of running to the end of its
 window.** A 27B council member wrote "If they say it's due to X, ask for X."
 with a new word on each line for 60,000 tokens, and the only way out was Skip

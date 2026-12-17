@@ -93,8 +93,9 @@ session someone exported; **continue** a reply that stopped on its token budget,
 place rather than as a second bubble; `<think>` reasoning blocks (deepseek-r1 style) are
 collapsed in the UI and stripped from all downstream context; the sidebar shows what's loaded
 on each box (VRAM) via `/api/ps`; sessions can be renamed; every response has a copy button
-and tok/s stats, with the count estimated (marked `~`) for a turn cut short by Skip or Cancel,
-which the server never counts; Enter steps the roundtable when the gate is open; council/roundtable/pipeline
+and tok/s stats, estimated live while it streams, with the count estimated (marked `~`) for a
+turn cut short by Skip or Cancel, which the server never counts; with several endpoints
+configured, each response names the one it ran on; Enter steps the roundtable when the gate is open; council/roundtable/pipeline
 setups can be saved as named presets. The sidebar is draggable, and its width is remembered.
 
 ## Try it without a GPU

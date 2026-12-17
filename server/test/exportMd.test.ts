@@ -222,3 +222,15 @@ test('export: prompt: false leaves out what was asked, and only that', () => {
   // Left unsaid, the prompt stays - as it always has.
   assert.match(sessionToMarkdown(s), /the question/);
 });
+
+test('export: the host a turn ran on stays out of it', () => {
+  // An export is what gets shared, or fed to another model. Neither needs the
+  // names of your machines.
+  const session = chatSession([
+    entry({ kind: 'user', speaker: 'You', text: 'hello' }),
+    entry({ model: 'sage:30b', host: 'workshop-box', text: 'Hi.' }),
+  ]);
+  assert.doesNotMatch(sessionToMarkdown(session), /workshop-box/);
+  const council = { ...session, mode: 'council' } as Session;
+  assert.doesNotMatch(JSON.stringify(councilToFiles(council)), /workshop-box/);
+});

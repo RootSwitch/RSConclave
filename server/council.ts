@@ -208,6 +208,7 @@ export function memberChat(
       kind: 'participant',
       speaker: member.model,
       model: pending.model ?? member.model,
+      ...(pending.host ? { host: pending.host } : {}),
       text: pending.text,
       ...(pending.stats ? { stats: { ...pending.stats } } : {}),
       ...(pending.truncated ? { truncated: true } : {}),

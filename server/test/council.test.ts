@@ -269,3 +269,24 @@ test('memberChat: refuses a consolidation, an unfinished answer, and an entry th
   const thinkOnly = [entry({ id: 'u', kind: 'user', text: 'q' }), entry({ id: 't', memberIndex: 0, text: '<think>hmm</think>' })];
   assert.throws(() => memberChat(chatCouncil, thinkOnly, 't', ids()), /did not finish/);
 });
+
+/* ---------- host: which box answered, for the screen only ---------- */
+
+test('host: the consolidator and the members are never told it', () => {
+  const entries = [
+    entry({ kind: 'user', speaker: 'User', text: 'Which engine?' }),
+    entry({ memberIndex: 0, model: 'sage:30b', host: 'workshop-box', text: 'Godot.' }),
+    entry({ memberIndex: 1, model: 'jester:7b', host: 'attic-box', text: 'Write your own.' }),
+    entry({ kind: 'user', speaker: 'User', text: 'Why?' }),
+  ];
+  const sent = buildConsolidatorPrompt(chatCouncil, entries)
+    + JSON.stringify(buildMemberHistory(entries, 0)) + JSON.stringify(buildMemberHistory(entries, 1));
+  assert.ok(sent.includes('Godot.') && sent.includes('Write your own.'));
+  assert.doesNotMatch(sent, /workshop-box|attic-box/);
+});
+
+test('memberChat: the answer keeps the host it ran on', () => {
+  const own = rounds.slice(0, 4).map((e) => (e.id === 'b1' ? { ...e, host: 'attic-box' } : e));
+  const { entries } = memberChat(chatCouncil, own, 'b1', ids());
+  assert.equal(entries.at(-1)?.host, 'attic-box');
+});

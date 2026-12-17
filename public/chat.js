@@ -29,7 +29,7 @@ const Chat = {
         renameButton(session.id, () => App.session.title, (t) => { App.session.title = t; titleEl.textContent = t; }),
       ),
       el('div', { class: 'row', style: 'margin-bottom: 8px' },
-        el('span', { class: 'badge' }, session.config.model),
+        el('span', { class: 'badge' }, ...hostedModel(hostName(session.config.endpointId), session.config.model)),
         exportControls(session),
         el('a', { href: `/api/sessions/${session.id}`, target: '_blank' }, el('button', {}, 'View JSON')),
         cloneButton(session),
@@ -423,10 +423,11 @@ const Chat = {
           }, 'continue'));
         }
 
-        const speaker = mine ? 'You'
-          : summary ? `Summary - ${e.model ?? e.speaker}`
-          : e.kind === 'user' ? e.speaker
-          : (e.model ?? 'assistant');
+        const host = hostOf(session, e);
+        const speaker = mine ? ['You']
+          : summary ? ['Summary - ', ...hostedModel(host, e.model ?? e.speaker)]
+          : e.kind === 'user' ? [e.speaker]
+          : hostedModel(host, e.model ?? 'assistant');
         /*
          * Why a reply ended early, in the words the council and roundtable
          * use and in the same place the roundtable puts it. Chat showed
@@ -437,7 +438,8 @@ const Chat = {
          */
         const unfinished = e.kind === 'user' ? null : unfinishedReason(e);
         return el('div', { class: `bubble${mine ? ' mine' : ''}${e.kind === 'error' ? ' error' : ''}${summary ? ' consolidation' : ''}` },
-          el('div', { class: 'speaker' }, speaker,
+          el('div', { class: 'speaker' }, ...speaker,
+            complete ? null : livePill(e),
             unfinished ? el('span', { class: 'sev warn', title: unfinished.title }, unfinished.label) : null),
           textEl,
           e.kind === 'error' ? el('div', { class: 'error-text' }, e.error ?? 'error') : null,
@@ -484,7 +486,7 @@ const Chat = {
     if (st.phase === 'generating') {
       this.composeBar.append(el('div', { class: 'row' },
         el('span', { class: 'gen-indicator blink' },
-          st.waitingFirstToken ? `loading ${st.currentSpeaker} on remote box…` : 'responding…'),
+          st.waitingFirstToken ? loadingText(st) : 'responding…'),
         el('span', { class: 'grow' }),
         el('button', { class: 'danger', onclick: () => Api.cancel().catch(() => {}) }, 'Cancel'),
       ));

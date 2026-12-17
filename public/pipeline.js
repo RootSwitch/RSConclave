@@ -240,7 +240,7 @@ const Pipeline = {
         if (!doneStages.has(i)) {
           this.cardsWrap.append(el('div', { class: 'card' },
             el('div', { class: 'card-header' },
-              el('span', { class: 'model-name' }, `${i + 1}. ${s.name?.trim() || s.model}`),
+              this.stageTitle(i + 1, s.name?.trim() || s.model, s.model, hostName(s.endpointId)),
               el('span', { class: 'badge' }, 'queued')),
             el('div', { class: 'card-body' })));
         }
@@ -249,6 +249,14 @@ const Pipeline = {
     if (App.runState.lastError && isActive) {
       this.cardsWrap.append(el('div', { class: 'error-text' }, App.runState.lastError));
     }
+  },
+
+  /** "2. workshop-box · model", or "2. Critique  workshop-box · model" for a stage with a name of its own. */
+  stageTitle(no, name, model, host) {
+    const named = host && model && name !== model;
+    return el('span', { class: 'model-name' }, `${no}. `,
+      ...hostedModel(named ? '' : host, name),
+      named ? el('span', { class: 'host-tag' }, `  ${host} · ${model}`) : null);
   },
 
   buildStageCard(session, entry, generating) {
@@ -279,7 +287,7 @@ const Pipeline = {
 
     return el('div', { class: 'card' },
       el('div', { class: 'card-header' },
-        el('span', { class: 'model-name' }, `${stageNo}. ${entry.speaker}`),
+        this.stageTitle(stageNo, entry.speaker, entry.model, hostOf(session, entry)),
         el('span', { class: 'row' },
           ...entryStatus(entry, complete),
           ...actions,

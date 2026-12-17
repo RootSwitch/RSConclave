@@ -712,6 +712,7 @@ route('POST', '/api/sessions/import', async (req, res) => {
       speaker: String(e?.speaker ?? 'unknown').slice(0, 120),
       participantId: e?.participantId ? String(e.participantId).slice(0, 120) : undefined,
       model: e?.model ? String(e.model).slice(0, 200) : undefined,
+      host: e?.host ? String(e.host).slice(0, 120) : undefined,
       memberIndex: Number.isInteger(e?.memberIndex) ? e.memberIndex : undefined,
       text: String(e?.text ?? ''),
       error: e?.error ? String(e.error).slice(0, 500) : undefined,
