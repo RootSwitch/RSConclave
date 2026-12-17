@@ -83,8 +83,8 @@ const Api = {
 
   councilStart: (config) => Api._post('/api/council/start', config),
   councilRerunMember: (sessionId, memberIndex) => Api._post('/api/council/rerun-member', { sessionId, memberIndex }),
-  councilConsolidate: (sessionId, template, endpointId, model, params) =>
-    Api._post('/api/council/consolidate', { sessionId, template, endpointId, model, params }),
+  councilConsolidate: (sessionId, template, endpointId, model, params, hideModelNames) =>
+    Api._post('/api/council/consolidate', { sessionId, template, endpointId, model, params, hideModelNames }),
   councilFollowup: (sessionId, prompt) => Api._post('/api/council/followup', { sessionId, prompt }),
 
   rtStart: (config) => Api._post('/api/roundtable/start', config),

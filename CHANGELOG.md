@@ -27,6 +27,24 @@ renamed or deleted; older sessions read it from the seat where they can. It is
 for the screen only: no model is told it, and the markdown export, the
 per-answer files, and the print view leave it out. The session JSON has it.
 
+**Model names can be hidden from the models.** A roundtable seat nobody named was
+introduced to the others by its model, so a small model could recognise a larger
+one from its own family and defer to it. A council's consolidator was told which
+model wrote each answer, with no way to stop it. Both setup forms now have a
+**hide model names** box, off by default. In a roundtable, unnamed seats become
+"Seat 1", "Seat 2" to each other and to the judge, and names you typed are kept.
+In a council, the consolidator reads "Response A", "Response B". You still see
+the real names: the cards, the exports, and the print view show the letter beside
+the model. The box is on the council's re-run panel too, so one set of answers
+can be consolidated with the names and without. A model can still say what it is
+in its own answer.
+
+**A cloned roundtable no longer keeps the old models' names.** Seats you had left
+unnamed came back with the model's name typed into the name box, so picking a
+different model left it introduced as the old one. They come back blank. A seat
+using a saved profile was introduced as "profile:" and an id; it goes by the
+profile's name.
+
 **A reply that has not started no longer says it is streaming.** A council card
 said "streaming" from the moment it was drawn, through minutes of loading, while
 the sidebar said the model was loading. It says "waiting" until the first token.

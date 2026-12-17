@@ -189,6 +189,12 @@ export interface CouncilConfig {
    * answers, and doubling a large document into that call buys nothing.
    */
   documentIds?: string[];
+  /*
+   * Hand the consolidator "Response A", "Response B" instead of model names. A
+   * model that recognises its own family, or a bigger name, can weigh the name
+   * rather than the answer. The reader still sees which is which.
+   */
+  hideModelNames?: boolean;
 }
 
 export interface RoundtableConfig {
@@ -201,6 +207,12 @@ export interface RoundtableConfig {
   // its memory estimate; unloading between turns trades reload time for a
   // guaranteed-empty box at every handoff.
   unloadBetweenTurns?: boolean;
+  /*
+   * Seats nobody named were called "Seat 1", "Seat 2" rather than by their
+   * model. The setup form did that, in each participant's `name`, so nothing
+   * that builds a prompt reads this; it is here for cloning and for the screen.
+   */
+  hideModelNames?: boolean;
 }
 
 export type EntryKind = 'user' | 'participant' | 'narrator' | 'consolidation' | 'error';
@@ -234,6 +246,12 @@ export interface TranscriptEntry {
    */
   host?: string;
   memberIndex?: number; // council: which member slot this entry belongs to (-1 = consolidator)
+  /*
+   * A consolidation that was given letters for the models' names. Kept on the
+   * entry because the setting can be changed and the consolidation run again,
+   * and the earlier one still says "Response B" to someone who needs the key.
+   */
+  namesHidden?: boolean;
   text: string;
   error?: string;
   stats?: EntryStats;

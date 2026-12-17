@@ -611,6 +611,7 @@ async function runConsolidation(a: Active, template?: string): Promise<void> {
       speaker: config.consolidator.model,
       model: config.consolidator.model,
       memberIndex: -1,
+      ...(config.hideModelNames ? { namesHidden: true } : {}),
     },
   });
 }
@@ -674,11 +675,19 @@ export function rerunMember(username: string, sessionId: string, memberIndex: nu
   });
 }
 
-export function consolidate(username: string, sessionId: string, template?: string, member?: CouncilMember): void {
+export function consolidate(
+  username: string,
+  sessionId: string,
+  template?: string,
+  member?: CouncilMember,
+  hideModelNames?: boolean,
+): void {
   assertIdle(username);
   const a = requireSession(username, sessionId);
   const config = a.session.config as CouncilConfig;
   if (template) config.consolidator.template = template;
+  // Sticks like the rest, so a clone starts from what was last run.
+  if (hideModelNames !== undefined) config.hideModelNames = hideModelNames || undefined;
   // Switching engine sticks. A council whose consolidator blew its context is
   // re-run on a bigger model, and the export and any later re-run agree with
   // what actually produced the synthesis.

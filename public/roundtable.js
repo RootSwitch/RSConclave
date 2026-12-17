@@ -194,6 +194,10 @@ const Roundtable = {
     this.errEl = el('div', { class: 'error-text' });
     const rowsWrap = el('div', { class: 'col' });
     this.rowsWrap = rowsWrap;
+    const hideNames = hideNamesBox('hide model names from the seats and the judge',
+      'A seat you have not named is called "Seat 1", "Seat 2" instead of its model, so no seat can defer to a bigger relative. Names you type are kept.');
+    this.hideNamesEl = hideNames.box;
+    this.hideNamesEl.addEventListener('change', () => this.syncNameHints());
 
     const presetSel = el('select', {}, el('option', { value: '' }, ' - load preset - '),
       ...App.presets.roundtables.map((p) => el('option', { value: p.id }, p.name)));
@@ -212,7 +216,9 @@ const Roundtable = {
         presetDeleteButton(() => this.presetSel, 'roundtables'),
       ),
       rowsWrap,
-      el('button', { onclick: () => this.addPartRow(rowsWrap) }, '+ add participant'),
+      el('div', { class: 'row' },
+        el('button', { onclick: () => this.addPartRow(rowsWrap) }, '+ add participant'),
+        hideNames.label),
       el('label', {}, 'Scenario'),
       this.scenarioEl,
       el('div', { class: 'row' }, (this.sizeEl = el('span', { class: 'prompt-size' }))),
@@ -272,8 +278,6 @@ const Roundtable = {
     const els = {
       color: el('input', { type: 'color', value: color }),
       name: el('input', {
-        placeholder: 'Name (blank = the model)',
-        title: 'What this seat is called in the transcript. Left blank it uses the model name, so a name is only worth typing when the role matters more than the engine.',
         value: preset?.name ?? '',
       }),
       endpoint: el('select', {}),
@@ -356,7 +360,36 @@ const Roundtable = {
       els.color, els.name, els.endpoint, els.model, els.persona, els.temp, els.ctx, els.maxOut, els.reasoning, removeBtn, els.overlay, els.fit);
     rowsWrap.append(row);
     this.parts.push({ id, els });
+    this.syncNameHints();
     this.refreshFit();
+  },
+
+  /** What a blank name turns into depends on the hide-names box, so the box to type it in says so. */
+  syncNameHints() {
+    const hide = this.hideNamesEl.checked;
+    for (const p of this.parts) {
+      p.els.name.placeholder = hide ? 'Name (blank = its seat number)' : 'Name (blank = the model)';
+      p.els.name.title = `What this seat is called in the transcript, by you and by every model in it. Left blank it uses ${hide ? 'its seat number' : 'the model name'}, so a name is only worth typing when the role matters more than the engine.`;
+    }
+  },
+
+  /** A model seat's name when nobody typed one: the picker's own label for it. */
+  modelSeatName(endpointId, pickerValue) {
+    return profileFor(endpointId, pickerValue)?.name ?? modelLabel(endpointId, pickerValue);
+  },
+
+  /**
+   * A saved seat's name, or blank if the form filled it in. Put back as though
+   * it had been typed, it would stay behind when the clone's model is changed,
+   * and would tell the others the model the hide-names box says it hides.
+   */
+  typedName(p, hidden) {
+    if (p.kind === 'human' || !p.model) return p.name;
+    const base = p.name.replace(/ \(\d+\)$/, '');
+    // "profile:…" is what a seat on a saved profile used to be called.
+    const filled = [p.model, modelLabel(p.endpointId, p.model),
+      ...profilesOf(p.endpointId).filter((x) => x.model === p.model).map((x) => x.name)];
+    return filled.includes(base) || base.startsWith('profile:') || (hidden && /^Seat \d+$/.test(base)) ? '' : p.name;
   },
 
   /*
@@ -392,7 +425,10 @@ const Roundtable = {
   applyPreset(config, rowsWrap) {
     this.parts = [];
     rowsWrap.replaceChildren();
-    for (const p of config.participants) this.addPartRow(rowsWrap, p);
+    this.hideNamesEl.checked = !!config.hideModelNames;
+    for (const p of config.participants) {
+      this.addPartRow(rowsWrap, { ...p, name: this.typedName(p, config.hideModelNames) });
+    }
     this.refreshFit(); // a preset changes every seat and fires no input event
     this.scenarioEl.value = config.scenario ?? '';
     this.keepLastEl.value = config.keepLastTurns ?? '';
@@ -402,7 +438,9 @@ const Roundtable = {
   collectConfig() {
     const participants = [];
     // Names are optional: an unnamed seat takes its model's display name (or
-    // "Human"), so "add participant, pick model, go" is a complete setup.
+    // "Human"), so "add participant, pick model, go" is a complete setup. With
+    // names hidden it takes its place at the table instead, and because that IS
+    // its name, every prompt and the judge's transcript follow from it.
     // Duplicates get a numeric suffix because names are how the transcript
     // and the models themselves tell speakers apart - two seats both called
     // "qwen3-coder:30b" would merge into one voice.
@@ -415,7 +453,10 @@ const Roundtable = {
     for (const p of this.parts) {
       const human = p.els.endpoint.value === '__human';
       const typed = p.els.name.value.trim();
-      const fallback = human ? 'Human' : (p.els.model.value ? modelLabel(p.els.endpoint.value, p.els.model.value) : '');
+      const fallback = human ? 'Human'
+        : !p.els.model.value ? ''
+          : this.hideNamesEl.checked ? `Seat ${participants.length + 1}`
+            : this.modelSeatName(p.els.endpoint.value, p.els.model.value);
       const base = typed || fallback;
       if (!base) continue; // no name typed and no model picked: an empty row
       const name = uniqueName(base);
@@ -441,6 +482,7 @@ const Roundtable = {
       turnOrder: 'round-robin',
       keepLastTurns: Number.isFinite(keepLast) && keepLast > 0 ? keepLast : undefined,
       unloadBetweenTurns: this.unloadEl?.checked || undefined,
+      hideModelNames: this.hideNamesEl.checked || undefined,
     };
   },
 
@@ -561,7 +603,9 @@ const Roundtable = {
     const chosenId = this.gateNextOverride ?? st.nextParticipantId ?? participants[0]?.id;
     const chosen = participants.find((p) => p.id === chosenId);
     const nextSel = el('select', {},
-      ...participants.map((p) => el('option', { value: p.id }, p.kind === 'human' ? `🧑 ${p.name}` : p.name)));
+      ...participants.map((p) => el('option', { value: p.id }, p.kind === 'human' ? `🧑 ${p.name}`
+        // "Seat 2" alone says nothing about who is about to speak.
+        : session.config.hideModelNames ? `${p.name} (${p.model})` : p.name)));
     if (chosenId) nextSel.value = chosenId;
     nextSel.onchange = () => {
       this.gateNextOverride = nextSel.value;

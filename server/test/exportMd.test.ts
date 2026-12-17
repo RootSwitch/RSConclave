@@ -234,3 +234,29 @@ test('export: the host a turn ran on stays out of it', () => {
   const council = { ...session, mode: 'council' } as Session;
   assert.doesNotMatch(JSON.stringify(councilToFiles(council)), /workshop-box/);
 });
+
+test('export: a synthesis written without model names can still be read', () => {
+  // It says "Response B", so every export of it has to say who that was.
+  const session = {
+    ...chatSession([
+      entry({ kind: 'user', speaker: 'User', text: 'Pick.' }),
+      entry({ speaker: 'sage:30b', model: 'sage:30b', memberIndex: 0, text: 'Tabs.' }),
+      entry({ speaker: 'jester:7b', model: 'jester:7b', memberIndex: 1, text: 'Spaces.' }),
+      entry({ kind: 'consolidation', speaker: 'judge:12b', model: 'judge:12b', memberIndex: -1, text: 'Response B.', namesHidden: true }),
+    ]),
+    mode: 'council',
+    config: {
+      prompt: 'Pick.', hideModelNames: true,
+      members: [{ endpointId: 'e', model: 'sage:30b' }, { endpointId: 'e', model: 'jester:7b' }],
+      consolidator: { endpointId: 'e', model: 'judge:12b', template: '' },
+    },
+  } as Session;
+  const md = sessionToMarkdown(session);
+  assert.match(md, /^### Response A - sage:30b$/m);
+  assert.match(md, /^### Response B - jester:7b$/m);
+  assert.match(md, /^### Consolidation - judge:12b \(not told the model names\)$/m);
+  // One file per answer is read without the others, so each carries the key.
+  const files = councilToFiles(session).map((f) => f.text);
+  assert.match(files[1], /^- In the consolidation: Response B$/m);
+  assert.match(files[2], /^- Not told the model names: Response A is sage:30b, Response B is jester:7b$/m);
+});

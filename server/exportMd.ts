@@ -3,6 +3,7 @@ import { safeName } from './zip.ts';
 import type { ChatConfig, CouncilConfig, Persona, PipelineConfig, RoundtableConfig, Session } from './types.ts';
 import { tallyBallot, tallyToMarkdown } from './vote.ts';
 import { buildSystemPrompt } from './chat.ts';
+import { hiddenName, responseName } from './council.ts';
 
 /*
  * Close a code fence the model left open.
@@ -136,11 +137,12 @@ export function sessionToMarkdown(
       e.kind === 'consolidation'
         // In a chat the consolidation is a summary written for memory; the
         // word "consolidation" there would send a reader looking for members.
-        ? `${session.mode === 'chat' ? 'Summary' : 'Consolidation'} - ${e.speaker}`
+        ? `${session.mode === 'chat' ? 'Summary' : 'Consolidation'} - ${e.speaker}${e.namesHidden ? ' (not told the model names)' : ''}`
         : e.model && e.speaker !== e.model
           ? `${e.speaker} (${e.model})`
           : e.speaker;
-    lines.push(`### ${label}`);
+    const letter = hiddenName(session, e);
+    lines.push(`### ${letter ? `${letter} - ` : ''}${label}`);
     if (e.kind === 'error') lines.push(`> ⚠ error: ${e.error ?? 'unknown'}`);
     // Marked for the same reason the UI marks it: an incomplete turn read as a
     // finished one in an exported transcript, with nothing to say otherwise.
@@ -195,6 +197,13 @@ export function councilToFiles(
     lines.push('');
     lines.push(`- Session: ${session.title}`);
     lines.push(`- Model: ${e.model ?? e.speaker}`);
+    // These files are read apart, so the letters need their key in each one.
+    const letter = hiddenName(session, e);
+    if (letter) lines.push(`- In the consolidation: ${letter}`);
+    if (e.namesHidden) {
+      const key = (session.config as CouncilConfig).members.map((m, n) => `${responseName(n)} is ${m.model}`);
+      lines.push(`- Not told the model names: ${key.join(', ')}`);
+    }
     lines.push(`- Exported: ${session.updatedAt}`);
     if (e.error) {
       lines.push(`- ⚠ ${e.error === 'cancelled' ? 'stopped part-way - incomplete'

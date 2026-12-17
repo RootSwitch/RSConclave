@@ -74,7 +74,10 @@ off the page (in Firefox, while the print dialog's Margins setting is Default).
   reply to that answer and nothing else. Give it a
   **ballot** (a list of options) and every member is asked to finish with one of them, tallied
   above the responses - the prose still happens, because "four of five said yes" and the
-  reasons they gave are useful for different things.
+  reasons they gave are useful for different things. **Hide model names** has the consolidator
+  read "Response A", "Response B" instead of which model wrote each answer, so it cannot favor its
+  own family or a bigger name. The cards and exports show you the letter beside the model, and
+  the same box on the re-run panel lets you consolidate one set of answers both ways.
 - **Roundtable** - 2+ participants (each = model + persona + role overlay) take turns in one
   shared conversation, human-gated: Step, Auto xN, Pause, Reroll, inject as Narrator/User, Stop.
   Good for debate-with-a-verdict, adversarial code review, pre-mortems, rehearsing a hard
@@ -83,6 +86,9 @@ off the page (in Firefox, while the print dialog's Margins setting is Default).
   your turn. Any conversation can be **judged/consolidated**: run a model over the whole
   transcript with a verdict template ("Judge / consolidate this conversation" in the header).
   Debate-with-judge = 2 participants + Auto xN + Run judge.
+  Each seat is told the other seats' names, and an unnamed seat goes by its model's. **Hide model
+  names** calls those "Seat 1", "Seat 2" instead, so a small model does not defer to a larger
+  relative. It cannot stop a model from saying what it is in its own words.
 - **Pipeline** - chain stages where each stage's prompt template receives the previous
   stage's output as `{{INPUT}}`: draft to critique to rewrite, translate to verify, and so on.
   "Re-run from here" regenerates any stage and everything after it.

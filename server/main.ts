@@ -714,6 +714,7 @@ route('POST', '/api/sessions/import', async (req, res) => {
       model: e?.model ? String(e.model).slice(0, 200) : undefined,
       host: e?.host ? String(e.host).slice(0, 120) : undefined,
       memberIndex: Number.isInteger(e?.memberIndex) ? e.memberIndex : undefined,
+      namesHidden: e?.namesHidden === true ? true : undefined,
       text: String(e?.text ?? ''),
       error: e?.error ? String(e.error).slice(0, 500) : undefined,
     })),
@@ -788,9 +789,10 @@ route('POST', '/api/council/rerun-member', async (req, res) => {
   sendJson(res, 200, { ok: true });
 });
 route('POST', '/api/council/consolidate', async (req, res) => {
-  const { sessionId, template, endpointId, model, params } = await readJsonBody(req);
+  const { sessionId, template, endpointId, model, params, hideModelNames } = await readJsonBody(req);
   const member = endpointId && model ? { endpointId, model, params } : undefined;
-  engine.consolidate(userOf(req), sessionId, template, member);
+  engine.consolidate(userOf(req), sessionId, template, member,
+    typeof hideModelNames === 'boolean' ? hideModelNames : undefined);
   sendJson(res, 200, { ok: true });
 });
 route('POST', '/api/council/followup', async (req, res) => {

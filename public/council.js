@@ -98,12 +98,16 @@ const Council = {
      * not remounted when a run finishes - renderCards calls syncReconsolidate.
      */
     const summaryEl = el('summary', {});
+    const hideNames = hideNamesBox('hide model names from the consolidator',
+      'It reads "Response A", "Response B" instead of which model wrote each answer, so a familiar or bigger name cannot sway it.');
+    hideNames.box.checked = !!session.config.hideModelNames;
     const runBtn = el('button', { class: 'primary', onclick: async () => {
       if (!modelSel.value) return;
       try {
         await Api.councilConsolidate(
           session.id, templateEl.value,
           endpointSel.value, modelSel.value, genParams(undefined, ctxEl.value, maxOutEl.value),
+          hideNames.box.checked,
         );
       } catch (err) { alert(err.message); }
     } });
@@ -116,6 +120,7 @@ const Council = {
           el('label', {}, 'Consolidator'), endpointSel, modelSel, ctxEl,
           el('span', { class: 'muted', title: 'It reads every response at once, so it needs the largest window of the run' }, 'needs the most room'),
         ),
+        el('div', { class: 'row' }, hideNames.label),
         templateEl,
         el('div', { class: 'row' }, runBtn),
       ),
@@ -153,6 +158,8 @@ const Council = {
      */
     const consolidateEl = el('input', { type: 'checkbox' });
     consolidateEl.checked = true;
+    const hideNames = hideNamesBox('hide model names from the consolidator',
+      'It reads "Response A", "Response B" instead of which model wrote each answer, so a familiar or bigger name cannot sway it.');
     const consolidatorCtxEl = ctxInput();
     const consolidatorMaxOutEl = maxTokensInput();
     const consolidatorReasoningEl = reasoningInput(() => (consolidatorSel.value || '|').split('|'), '', consolidatorSel);
@@ -175,7 +182,7 @@ const Council = {
       onclick: () => this.fitPrompt(),
     }, 'Fit this prompt');
 
-    this.form = { promptEl, consolidatorSel, templateEl, unloadEl, ballotEl, consolidateEl, consolidatorCtxEl,
+    this.form = { promptEl, consolidatorSel, templateEl, unloadEl, ballotEl, consolidateEl, hideNamesEl: hideNames.box, consolidatorCtxEl,
       consolidatorMaxOutEl, consolidatorReasoningEl, syncConsolidatorCtx, errEl, memberRows: [], modelListEl,
       promptSizeEl, fitSummaryEl, consolidatorFitEl, fitBtn, docState };
 
@@ -206,6 +213,7 @@ const Council = {
       consolidatorFitEl,
       el('span', { class: 'muted', title: 'The consolidator reads every response at once - it usually needs the biggest window of all.' }, '⟵ give it room'),
     );
+    const hideNamesRow = el('div', { class: 'row' }, hideNames.label);
     const templateDetails = el('details', {},
       el('summary', {}, 'Consolidator prompt template ({{PROMPT}}, {{RESPONSES}})'),
       templateEl,
@@ -214,7 +222,7 @@ const Council = {
     // going to consolidate.
     const applyConsolidateUI = () => {
       const off = !consolidateEl.checked;
-      for (const node of [consolidatorRow, templateDetails]) node.classList.toggle('hidden', off);
+      for (const node of [consolidatorRow, hideNamesRow, templateDetails]) node.classList.toggle('hidden', off);
     };
     consolidateEl.addEventListener('change', applyConsolidateUI);
     applyConsolidateUI();
@@ -238,6 +246,7 @@ const Council = {
         el('span', { class: 'grow' }),
       ),
       consolidatorRow,
+      hideNamesRow,
       el('div', { class: 'row' },
         el('label', {}, unloadEl, ' unload each model after its turn (keep_alive=0)'),
       ),
@@ -526,6 +535,7 @@ const Council = {
       documentIds: f.docState.ids.length ? f.docState.ids : undefined,
       unloadBetweenModels: f.unloadEl.checked,
       skipConsolidation: f.consolidateEl.checked ? undefined : true,
+      hideModelNames: (f.consolidateEl.checked && f.hideNamesEl.checked) || undefined,
       // One option is not a ballot, it is a leading question - so anything under
       // two is treated as ballot mode being off.
       ballot: (() => {
@@ -589,6 +599,7 @@ const Council = {
     // A preset saved before this setting existed carries nothing, and
     // consolidating was what those runs did.
     f.consolidateEl.checked = !config.skipConsolidation;
+    f.hideNamesEl.checked = !!config.hideModelNames;
     // Setting .checked fires nothing, and the consolidator's controls show or
     // hide on this box's change event.
     f.consolidateEl.dispatchEvent(new Event('change'));
@@ -734,7 +745,8 @@ const Council = {
         if (!afterUser.some((e) => e.memberIndex === i)) {
           this.cardsWrap.append(el('div', { class: 'card' },
             el('div', { class: 'card-header' },
-              el('span', { class: 'model-name' }, ...hostedModel(hostName(m.endpointId), m.model)),
+              el('span', { class: 'model-name' }, letterPrefix(session, i),
+                ...hostedModel(hostName(m.endpointId), m.model)),
               el('span', { class: 'badge' }, 'queued')),
             el('div', { class: 'card-body' })));
         }
@@ -818,9 +830,14 @@ const Council = {
 
     return el('div', { class: `card${isConsolidation ? ' consolidation' : ''}` },
       el('div', { class: 'card-header' },
-        el('span', { class: 'model-name' }, isConsolidation ? 'Consolidation - ' : null,
+        el('span', { class: 'model-name' }, isConsolidation ? 'Consolidation - ' : letterPrefix(session, entry.memberIndex),
           ...hostedModel(hostOf(session, entry), entry.model ?? entry.speaker)),
-        el('span', { class: 'row' }, ...entryStatus(entry, complete), ...actions),
+        el('span', { class: 'row' },
+          entry.namesHidden ? el('span', {
+            class: 'badge',
+            title: 'This consolidator read "Response A", "Response B" and was not told which model wrote each one.',
+          }, 'names hidden') : null,
+          ...entryStatus(entry, complete), ...actions),
       ),
       body,
     );

@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildConsolidatorPrompt, buildMemberHistory, buildMemberSystemPrompt, joinedPrompts, memberChat, renderResponses, renderTemplate } from '../council.ts';
+import { buildConsolidatorPrompt, buildMemberHistory, buildMemberSystemPrompt, hiddenName, joinedPrompts, memberChat, renderResponses, renderTemplate } from '../council.ts';
 import type { Persona } from '../types.ts';
 
 const personas: Persona[] = [{
   id: 'terse', name: 'Terse', systemPrompt: 'Answer directly.',
   memories: [{ id: 'm', at: '2026-08-20T00:00:00Z', text: 'The user prefers Q4_K_M quants.' }],
 }];
-import type { CouncilConfig, TranscriptEntry } from '../types.ts';
+import type { CouncilConfig, Session, TranscriptEntry } from '../types.ts';
 
 const config: CouncilConfig = {
   prompt: 'Is a hotdog a sandwich?',
@@ -289,4 +289,54 @@ test('memberChat: the answer keeps the host it ran on', () => {
   const own = rounds.slice(0, 4).map((e) => (e.id === 'b1' ? { ...e, host: 'attic-box' } : e));
   const { entries } = memberChat(chatCouncil, own, 'b1', ids());
   assert.equal(entries.at(-1)?.host, 'attic-box');
+});
+
+test('hidden names: the consolidator is told no model, however each member ended', () => {
+  // Five members, one per way a block gets written, so a new one added without
+  // the letter shows up here.
+  const members = ['done', 'skipped', 'looping', 'cancelled', 'failed'].map((n) => ({ endpointId: 'e', model: `model-${n}` }));
+  const hid: CouncilConfig = { ...config, members, hideModelNames: true };
+  const entries = [
+    entry({ memberIndex: 0, text: 'Yes.' }),
+    entry({ memberIndex: 1, text: 'half', error: 'skipped' }),
+    entry({ memberIndex: 2, text: '<think>again again', error: 'looping' }),
+    entry({ memberIndex: 3, text: 'partial', error: 'cancelled' }),
+    entry({ memberIndex: 4, kind: 'error', error: 'HTTP 500' }),
+  ];
+  const out = buildConsolidatorPrompt(hid, entries);
+  assert.ok(!out.includes('model-'), out);
+  for (const l of ['A', 'B', 'C', 'D', 'E']) assert.ok(out.includes(`=== RESPONSE ${l}`), `no block for ${l}`);
+  // The letter replaces the name, not the note about how the turn ended.
+  assert.match(out, /=== RESPONSE D \(INCOMPLETE - CANCELLED PART-WAY\) ===/);
+  // Off is what it always was.
+  assert.ok(renderResponses({ ...hid, hideModelNames: undefined }, entries).includes('=== RESPONSE FROM: model-done ==='));
+});
+
+test('hidden names: the letter follows the seat, not the order answers arrived in', () => {
+  // Re-running a member appends. Its letter must not move, or an earlier
+  // synthesis would point at the wrong model.
+  const hid: CouncilConfig = { ...config, hideModelNames: true };
+  const entries = [
+    entry({ memberIndex: 0, text: 'first' }),
+    entry({ memberIndex: 1, text: 'second' }),
+    entry({ memberIndex: 0, text: 'first again' }),
+  ];
+  const out = renderResponses(hid, entries);
+  assert.match(out, /=== RESPONSE A ===\nfirst again/);
+  assert.match(out, /=== RESPONSE B ===\nsecond/);
+  const session = { mode: 'council', config: hid, entries } as unknown as Session;
+  assert.deepEqual(entries.map((e) => hiddenName(session, e)), ['Response A', 'Response B', 'Response A']);
+});
+
+test('hidden names: an earlier synthesis keeps its key once the setting is off again', () => {
+  const entries = [
+    entry({ memberIndex: 1, text: 'second' }),
+    entry({ kind: 'consolidation', memberIndex: -1, text: 'Response B is right.', namesHidden: true }),
+  ];
+  const session = { mode: 'council', config, entries } as unknown as Session;
+  assert.deepEqual(entries.map((e) => hiddenName(session, e)), ['Response B', '']);
+  entries[1].namesHidden = undefined;
+  assert.equal(hiddenName(session, entries[0]), '');
+  // A pipeline numbers its stages in the same field and has no letters.
+  assert.equal(hiddenName({ ...session, mode: 'pipeline', config: { ...config, hideModelNames: true } } as Session, entries[0]), '');
 });

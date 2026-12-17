@@ -780,6 +780,25 @@ function hostedModel(host, model) {
 }
 
 /**
+ * "Response B - " ahead of a council member whose consolidator was given letters
+ * for names, because its synthesis says "Response B" and somebody has to know
+ * which model that was. The same rule as hiddenName in server/council.ts.
+ */
+function letterPrefix(session, memberIndex) {
+  if (session.mode !== 'council' || memberIndex === undefined || memberIndex < 0) return '';
+  if (!session.config?.hideModelNames && !session.entries.some((e) => e.namesHidden)) return '';
+  return `Response ${memberIndex < 26 ? String.fromCharCode(65 + memberIndex) : memberIndex + 1} - `;
+}
+
+/** The two hide-model-names boxes: one reading, one caveat. */
+function hideNamesBox(label, title) {
+  const box = el('input', { type: 'checkbox' });
+  return { box, label: el('label', {
+    title: `${title} You still see the real names. A model can still give itself away in what it writes.`,
+  }, box, ` ${label}`) };
+}
+
+/**
  * Picker-ready [{id, label}] sorted by display name - which is the point of
  * aliases: rename "qwen3-coder:30b" to "Alibaba qwen3-coder" and it files
  * under A, exactly where you will look for it.
@@ -2735,8 +2754,10 @@ function printLabel(session, e, askedIndex) {
     if (session.mode === 'pipeline') return 'Input';
     return e.speaker || 'You';
   }
-  if (e.kind === 'consolidation') return `${session.mode === 'chat' ? 'Summary' : 'Consolidation'} - ${e.speaker}`;
-  return e.model && e.speaker !== e.model ? `${e.speaker} (${e.model})` : e.speaker;
+  if (e.kind === 'consolidation') {
+    return `${session.mode === 'chat' ? 'Summary' : 'Consolidation'} - ${e.speaker}${e.namesHidden ? ' (not told the model names)' : ''}`;
+  }
+  return letterPrefix(session, e.memberIndex) + (e.model && e.speaker !== e.model ? `${e.speaker} (${e.model})` : e.speaker);
 }
 
 /** One line under the title: what kind of session, when, and who took part. */

@@ -1,5 +1,5 @@
 // Council mode: transcript assembly and consolidator prompt templating.
-import type { ChatConfig, ChatMessage, CouncilConfig, CouncilMember, Document, Persona, TranscriptEntry } from './types.ts';
+import type { ChatConfig, ChatMessage, CouncilConfig, CouncilMember, Document, Persona, Session, TranscriptEntry } from './types.ts';
 import { InputError } from './errors.ts';
 import { incompleteNote, isFinishedTurn, stripThink } from './text.ts';
 import { ballotInstruction } from './vote.ts';
@@ -27,6 +27,22 @@ export function buildMemberSystemPrompt(member: CouncilMember, personas: Persona
   return layers.join('\n\n');
 }
 
+/** What a member's answer is called when the consolidator is not told its model. */
+export function responseName(memberIndex: number): string {
+  return `Response ${memberIndex < 26 ? String.fromCharCode(65 + memberIndex) : memberIndex + 1}`;
+}
+
+/**
+ * The letter a member's answer went by in this session, for a reader who meets
+ * "Response B" in the consolidation. Empty where names were never hidden.
+ */
+export function hiddenName(session: Session, e: TranscriptEntry): string {
+  if (session.mode !== 'council' || e.kind === 'consolidation') return '';
+  if (e.memberIndex === undefined || e.memberIndex < 0) return '';
+  const hidden = (session.config as CouncilConfig).hideModelNames || session.entries.some((x) => x.namesHidden);
+  return hidden ? responseName(e.memberIndex) : '';
+}
+
 /**
  * Render the {{RESPONSES}} block from completed member entries.
  * Errored/empty members are noted so the consolidator knows they're missing.
@@ -36,6 +52,7 @@ export function renderResponses(config: CouncilConfig, entries: TranscriptEntry[
   for (let i = 0; i < config.members.length; i++) {
     const m = config.members[i];
     const entry = entries.filter((e) => e.memberIndex === i).at(-1);
+    const head = config.hideModelNames ? responseName(i).toUpperCase() : `RESPONSE FROM: ${m.model}`;
     /*
      * Judge emptiness on the ANSWER, not on the raw text.
      *
@@ -56,7 +73,7 @@ export function renderResponses(config: CouncilConfig, entries: TranscriptEntry[
      * text stays in the transcript to read or copy; it just does not vote.
      */
     if (entry?.error === 'skipped') {
-      blocks.push(`=== RESPONSE FROM: ${m.model} ===
+      blocks.push(`=== ${head} ===
 (skipped)
 === END RESPONSE ===`);
       continue;
@@ -64,7 +81,7 @@ export function renderResponses(config: CouncilConfig, entries: TranscriptEntry[
     // Ahead of the "used its whole budget reasoning" case below, which a
     // reasoning-only looping entry would otherwise match and misdescribe.
     if (entry?.error === 'looping') {
-      blocks.push(`=== RESPONSE FROM: ${m.model} ===
+      blocks.push(`=== ${head} ===
 (stopped - it had started repeating itself, so there is no answer from this member)
 === END RESPONSE ===`);
       continue;
@@ -72,14 +89,14 @@ export function renderResponses(config: CouncilConfig, entries: TranscriptEntry[
     if (entry && entry.kind !== 'error' && answer) {
       // Labelled format, so a cancelled partial is included and marked rather
       // than reported as "no response" for text the user can see on screen.
-      blocks.push(`=== RESPONSE FROM: ${m.model}${incompleteNote(entry)} ===\n${answer}\n=== END RESPONSE ===`);
+      blocks.push(`=== ${head}${incompleteNote(entry)} ===\n${answer}\n=== END RESPONSE ===`);
     } else {
       // Say which kind of nothing it was: "it thought and never answered" is a
       // cap to raise, "it errored" is something else entirely.
       const why = entry && entry.kind !== 'error' && entry.text.trim()
         ? '(no answer - the model used its whole output budget reasoning)'
         : '(no response - error)';
-      blocks.push(`=== RESPONSE FROM: ${m.model} ===\n${why}\n=== END RESPONSE ===`);
+      blocks.push(`=== ${head} ===\n${why}\n=== END RESPONSE ===`);
     }
   }
   return blocks.join('\n\n');
