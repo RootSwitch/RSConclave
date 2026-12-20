@@ -22,6 +22,14 @@ context meter count images, at the highest rate of the three models measured.
 The per-answer zip includes them, and View JSON carries them so that an import
 brings them back.
 
+**Models that can see say so in the pickers.** Whether a model takes images was
+only in the hover text, so finding one meant hovering over each. Every model
+dropdown and council row now ends in **vision** for those that do, after the
+window and the quantization. No mark means text only, or a server that does not
+say. Council rows put the window on one line and the rest under it, so the
+row's last button, which a reasoning box used to push out of view, fits in the
+centered column again.
+
 **A first message that fails to send is no longer lost.** Starting a chat opens
 it and then sends, so a message refused at that second step was gone with the
 setup form. It is now waiting in the new chat's own box.

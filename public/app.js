@@ -565,13 +565,28 @@ function fmtK(n) {
   return (k >= 10 ? Math.round(k) : Math.round(k * 10) / 10) + 'k';
 }
 
-/** "4k / 128k max" - configured window vs trained max; null numCtx = server default. */
+/*
+ * Said only of a model that can see. Nothing marks the rest: most are text
+ * only, and a server that does not state capabilities looks the same as one
+ * whose model has none, so a "text only" here would sometimes be a guess.
+ */
+function visionMark(info) {
+  return info.capabilities?.includes('vision') ? 'vision' : '';
+}
+
+/**
+ * Two lines for a council row: "ctx 4k / 128k max", the configured window vs
+ * trained max (null numCtx = server default), and under it what the model is.
+ * On one line they pushed the row's last controls out of a normal window.
+ */
 function ctxLabel(info) {
-  if (!info || (info.contextLength === null && info.numCtx === null)) return '';
+  if (!info) return '';
+  if (info.contextLength === null && info.numCtx === null) return visionMark(info);
   const window = info.numCtx ?? 4096;
   const dflt = info.numCtx === null ? '(default) ' : '';
   const build = [info.parameterSize, info.quantization].filter(Boolean).join(' ');
-  return `ctx ${fmtK(window)} ${dflt}/ ${fmtK(info.contextLength)} max${build ? ` - ${build}` : ''}`;
+  const about = [build, visionMark(info)].filter(Boolean).join(' · ');
+  return `ctx ${fmtK(window)} ${dflt}/ ${fmtK(info.contextLength)} max${about ? `\n${about}` : ''}`;
 }
 
 /*
@@ -881,11 +896,12 @@ function modelOption(endpointId, m) {
 
 /** Short select-option suffix: " - 4k ctx" (marks server-default windows with *) */
 function ctxSuffix(info) {
-  if (!info || (info.contextLength === null && info.numCtx === null)) return '';
+  if (!info) return '';
+  if (info.contextLength === null && info.numCtx === null) return visionMark(info) && ' - vision';
   // Quantization earns its place in the option text: it is the single field
   // most likely to explain a model that reads as dumber than its size.
   const q = info.quantization ? ` ${info.quantization}` : '';
-  return ` - ${fmtK(info.numCtx ?? 4096)}${info.numCtx === null ? '*' : ''} ctx${q}`;
+  return ` - ${fmtK(info.numCtx ?? 4096)}${info.numCtx === null ? '*' : ''} ctx${q}${visionMark(info) && ' · vision'}`;
 }
 
 /** Span that shows a model's context info; fills in when /api/show data lands. */
@@ -904,7 +920,8 @@ function ctxTag(endpointId, model, overrideNumCtx) {
   const span = el('span', {
     class: 'ctx-tag',
     dataset: overrideNumCtx ? {} : { ctxFor: `${endpointId}|${model}` },
-    title: 'configured window / trained maximum ("default" = Ollama server default, usually 4k)',
+    title: 'configured window / trained maximum ("default" = Ollama server default, usually 4k). '
+      + '"vision" = it can be shown images',
   });
   const info = App.modelInfo(endpointId, model);
   if (info) span.textContent = ctxLabel(overrideNumCtx ? { ...info, numCtx: overrideNumCtx } : info);

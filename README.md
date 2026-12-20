@@ -351,8 +351,8 @@ Up to eight go with one message. In a council, every member is shown the same on
 consolidator is not, since its job is to weigh the answers, but it is told there were some.
 Roundtable and Pipeline take text only for now.
 
-**The model has to be able to see.** On Ollama that is a property of the model as installed: its
-details in the picker list `vision` among the capabilities. Many models that can see are published
+**The model has to be able to see.** On Ollama that is a property of the model as installed, and
+every model picker says **vision** after the ones that can. Many models that can see are published
 with the part that does the seeing as a separate `mmproj` file, and one pulled without it is text
 only. Ollama refuses the whole request when a text-only model is given an image, so those seats
 are marked before you run anything, and the server will not start a run with one in it. A server

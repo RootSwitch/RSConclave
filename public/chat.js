@@ -313,7 +313,7 @@ const Chat = {
       : '';
     const blind = images.length > 0 && modelCanSee(s.endpoint.value, s.model.value) === false;
     s.sightEl.textContent = blind ? 'cannot see images' : '';
-    s.sightEl.title = blind ? 'This model reads text only. Pick one whose details list "vision" among its capabilities.' : '';
+    s.sightEl.title = blind ? 'This model reads text only. Pick one marked "vision".' : '';
     renderFitTag(s.fitEl, fitVerdict(needed, App.modelInfo(s.endpoint.value, s.model.value), s.ctx.value));
   },
 
