@@ -55,14 +55,26 @@ export interface ExportOptions {
   prompt?: boolean;
 }
 
+const CLOSE_UPS = ', sent with close-ups of its four corners';
+
 /**
  * One line per image under the turn it was attached to. A single markdown file
  * has nowhere to put a picture, so it says so, rather than leave the reader to
  * wonder what everyone is describing.
  */
 function imageLines(images: ImageRef[] | undefined, where: (ref: ImageRef) => string): string[] {
-  return (images ?? []).map((ref) =>
-    `- Image attached: \`${ref.name.replaceAll('`', "'")}\`, ${ref.width} x ${ref.height} (${where(ref)})`);
+  const lines: string[] = [];
+  for (const ref of images ?? []) {
+    // Close-ups get a mention on their image's line. Four more lines would read
+    // as four more pictures.
+    if (ref.part) {
+      if (!lines.at(-1)?.endsWith(CLOSE_UPS)) lines.push((lines.pop() ?? '') + CLOSE_UPS);
+      continue;
+    }
+    const label = ref.label ? ` "${ref.label}",` : '';
+    lines.push(`- Image attached:${label} \`${ref.name.replaceAll('`', "'")}\`, ${ref.width} x ${ref.height} (${where(ref)})`);
+  }
+  return lines;
 }
 
 export function sessionToMarkdown(
@@ -307,7 +319,8 @@ export function councilImages(session: Session, load: (ref: ImageRef) => Buffer 
     // The extension is the stored one: a .webp was converted on its way in.
     const base = safeName(ref.name.replace(/\.[a-z0-9]{1,5}$/i, ''));
     const ordinal = String(files.size + 1).padStart(2, '0');
-    files.set(ref.id, { name: `images/${ordinal}-${base}${ref.type === 'image/png' ? '.png' : '.jpg'}`, data });
+    const part = ref.part ? `-${ref.part.replace(' ', '-')}` : '';
+    files.set(ref.id, { name: `images/${ordinal}-${base}${part}${ref.type === 'image/png' ? '.png' : '.jpg'}`, data });
   }
   return files;
 }

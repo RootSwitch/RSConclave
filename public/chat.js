@@ -631,7 +631,8 @@ const Chat = {
     );
     // append(null) would render a literal "null" text node
     if (st.lastError) this.composeBar.append(el('div', { class: 'error-text' }, st.lastError));
-    focusIfIdle(box);
+    // Unless you were labeling an image: that field takes the focus back itself.
+    if (!attached.images.some((image) => draftFocused === labelDraft(image))) focusIfIdle(box);
   },
 };
 

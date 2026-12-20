@@ -192,7 +192,8 @@ export function saveImages(username: string, sessionId: string, images: NewImage
     const id = newId();
     // 'wx' refuses to overwrite, so an id collision is an error, not a lost image.
     fs.writeFileSync(path.join(dir, id + IMAGE_EXT[image.type]), image.data, { flag: 'wx' });
-    return { id, type: image.type, name: image.name, width: image.width, height: image.height, bytes: image.data.length };
+    const { data, ...facts } = image;
+    return { id, ...facts, bytes: data.length };
   });
 }
 

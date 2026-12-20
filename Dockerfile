@@ -1,4 +1,4 @@
-# RSConclave - zero-dependency Node app, so the image is just Node + source.
+# RSConclave - a Node app with no npm packages, so the image is just Node + source.
 # No npm install, no build stage, nothing to compile.
 FROM node:24-alpine
 

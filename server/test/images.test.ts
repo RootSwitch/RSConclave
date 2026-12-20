@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { PassThrough } from 'node:stream';
 import type { IncomingMessage } from 'node:http';
 import { deflateSync, crc32 } from 'node:zlib';
-import { canSee, imageNote, MAX_IMAGES, MAX_IMAGE_BYTES, parseImages, sniffImage } from '../images.ts';
+import { canSee, IMAGE_PARTS, imageLegend, imageNote, MAX_IMAGES, MAX_IMAGE_BYTES, parseImages, sniffImage } from '../images.ts';
 import { estimateMessages, imageTokens } from '../tokens.ts';
 import { buildChatMessages } from '../chat.ts';
 import { buildMemberHistory, joinedPrompts, memberChat } from '../council.ts';
@@ -98,6 +98,50 @@ test('parseImages: refuses what it should, naming the file', () => {
   });
 });
 
+test('parseImages: a label is cleaned, and close-ups follow the image they are from', () => {
+  const data = png(8, 8).toString('base64');
+  const parts = IMAGE_PARTS.map((_, i) => png(4, 4 + i).toString('base64'));
+  const images = parseImages([
+    { name: 'a.png', data, label: '  Before\n"the" move  ', parts },
+    { name: 'b.png', data, label: '   ' },
+  ]);
+  assert.deepEqual(images.map((i) => [i.name, i.label, i.part, i.height]), [
+    ['a.png', "Before 'the' move", undefined, 8],
+    ['a.png', undefined, 'top left', 4],
+    ['a.png', undefined, 'top right', 5],
+    ['a.png', undefined, 'bottom left', 6],
+    ['a.png', undefined, 'bottom right', 7],
+    ['b.png', undefined, undefined, 8],
+  ]);
+  assert.equal('label' in images[5], false, 'a blank label is no label');
+  assert.equal(parseImages([{ name: 'a.png', data, label: 'x'.repeat(500) }])[0].label?.length, 60);
+  // Close-ups do not use up the eight, and a partial set is refused.
+  assert.equal(parseImages(Array(MAX_IMAGES).fill({ name: 'a.png', data, parts })).length, MAX_IMAGES * 5);
+  assert.throws(() => parseImages([{ name: 'a.png', data, parts: parts.slice(1) }]), /close-ups of a\.png must be a list of 4/);
+  assert.throws(() => parseImages([{ name: 'a.png', data, parts: [1, 2, 3, 4] }]), /a\.png arrived without its data/);
+});
+
+test('imageLegend: says which image is which, and nothing when there is nothing to say', () => {
+  const parts = IMAGE_PARTS.map((part) => ref({ part }));
+  assert.equal(imageLegend(undefined), '');
+  assert.equal(imageLegend([ref(), ref()]), '');
+  assert.equal(imageLegend([ref({ label: 'Before' }), ...parts, ref(), ref({ label: 'After' })]), [
+    'Attached images, in order:',
+    '- Image 1: "Before"',
+    '- Images 2 to 5: enlarged, overlapping parts of image 1, for reading small text (top left, top right, bottom left, bottom right)',
+    '- Image 6',
+    '- Image 7: "After"',
+  ].join('\n'));
+});
+
+test('a model that reads only the text is told the labels, and not of the close-ups', () => {
+  const parts = IMAGE_PARTS.map((part) => ref({ part }));
+  assert.equal(imageNote([ref({ label: 'Before' }), ...parts, ref({ label: 'After' })], ', not shown to you'),
+    '(2 images were attached here ("Before", "After"), not shown to you)');
+  assert.equal(imageNote([ref(), ...parts]), '(1 image was attached here)');
+  assert.equal(imageNote([ref({ label: 'Before' }), ref()]), '(2 images were attached here ("Before", no label))');
+});
+
 test('canSee: a server that does not say is not a no', () => {
   assert.equal(canSee({ capabilities: ['completion', 'vision'] }), true);
   assert.equal(canSee({ capabilities: ['completion'] }), false);
@@ -110,6 +154,10 @@ test('the context meter counts images, up to what any model charges for one', ()
   assert.equal(imageTokens(ref({ width: 2048, height: 2048 })), 2100);
   const words = { role: 'user' as const, content: 'what is this?' };
   assert.equal(estimateMessages([{ ...words, images: [ref(), ref()] }]) - estimateMessages([words]), 2 * imageTokens(ref()));
+  // The legend is text the model is sent, so it is counted like any other.
+  const labeled = [ref({ label: 'Before' })];
+  assert.equal(estimateMessages([{ ...words, images: labeled }]) - estimateMessages([words]),
+    imageTokens(ref()) + Math.ceil((imageLegend(labeled).length + 2 + words.content.length) / 4) - Math.ceil(words.content.length / 4));
 });
 
 test('chat: images stay with the message they were attached to', () => {
@@ -213,6 +261,20 @@ test('export: one file says an image was there, the archive has it', () => {
   assert.doesNotMatch(councilToFiles(session, { prompt: false })[0].text, /Image attached/);
 });
 
+test('export: a label is written down, and close-ups are in the archive but not listed as pictures', () => {
+  const parts = IMAGE_PARTS.map((part, i) => ref({ id: `p${i}`, name: 'lan.pdf', part }));
+  const session = council([
+    entry({ kind: 'user', speaker: 'User', text: 'what moved?', images: [ref({ id: 'a', name: 'lan.pdf', label: 'Before' }), ...parts, ref({ id: 'b' })] }),
+    entry({ memberIndex: 0, model: 'm', text: 'a switch' }),
+  ]);
+  assert.deepEqual(sessionToMarkdown(session).split('\n').filter((l) => l.startsWith('- Image')), [
+    '- Image attached: "Before", `lan.pdf`, 640 x 400 (not in this file), sent with close-ups of its four corners',
+    '- Image attached: `payslip march.png`, 640 x 400 (not in this file)',
+  ]);
+  assert.deepEqual([...councilImages(session, () => Buffer.from('x')).values()].slice(0, 3).map((f) => f.name),
+    ['images/01-lan.png', 'images/02-lan-top-left.png', 'images/03-lan-top-right.png']);
+});
+
 test('images raise the size limit of a message, not of its text', async () => {
   const request = (body: unknown): IncomingMessage => {
     const req = new PassThrough() as unknown as IncomingMessage & PassThrough;
@@ -289,6 +351,46 @@ test('a chat sends the image, keeps it out of the transcript, and deletes it wit
   await idle('ann');
   assert.equal(received.at(-1).messages[0].images, undefined);
   assert.match(received.at(-1).messages[0].content, /An image attached here can no longer be shown/);
+});
+
+test('labels and close-ups reach the model numbered as it receives them, on every turn and in a fork', async () => {
+  const data = (n: number) => png(8, n).toString('base64');
+  const diagrams = (first: number) => parseImages([
+    { name: 'secret site.pdf', data: data(first), label: 'Before', parts: IMAGE_PARTS.map((_, i) => data(first + 1 + i)) },
+    { name: 'secret site.pdf', data: data(first + 5), label: 'After' },
+  ]);
+  const id = engine.startChat('fay', { endpointId: 'e', model: 'seeing' });
+  engine.chatSend('fay', 'what moved?', diagrams(10));
+  await idle('fay');
+
+  const sent = received.at(-1).messages[0];
+  assert.deepEqual(sent.images, [10, 11, 12, 13, 14, 15].map(data));
+  assert.equal(sent.content, [
+    'Attached images, in order:',
+    '- Image 1: "Before"',
+    '- Images 2 to 5: enlarged, overlapping parts of image 1, for reading small text (top left, top right, bottom left, bottom right)',
+    '- Image 6: "After"',
+    '',
+    'what moved?',
+  ].join('\n'));
+  assert.doesNotMatch(JSON.stringify(sent), /secret/);
+  const stored = store.loadSession<Session>('fay', id)!;
+  assert.equal(stored.entries[0].text, 'what moved?', 'the transcript keeps what you wrote');
+
+  const fork = engine.forkSession('fay', id, stored.entries[1].id);
+  engine.chatSend('fay', 'and now?');
+  await idle('fay');
+  assert.deepEqual(received.at(-1).messages[0], sent, 'a fork sends what the original did');
+
+  // Losing a picture loses its close-ups with it, rather than leave them to be
+  // read as parts of another one, and what is left is numbered afresh.
+  const dir = path.join(dataDir, 'users', 'fay', 'images', fork.id);
+  fs.rmSync(path.join(dir, `${stored.entries[0].images![0].id}.png`));
+  engine.chatSend('fay', 'and after that?');
+  await idle('fay');
+  const after = received.at(-1).messages[0];
+  assert.deepEqual(after.images, [data(15)]);
+  assert.match(after.content, /^Attached images, in order:\n- Image 1: "After"\n\nwhat moved\?\n\n\(An image attached here/);
 });
 
 test('one account cannot reach another account\'s image', async () => {

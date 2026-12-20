@@ -586,7 +586,7 @@ details[open] summary { margin-bottom: 9px; }
 /* ===== Attached images ===== */
 /* Waiting to be sent: small tiles that wrap, capped so that eight of them
    cannot push the message box off a short window. */
-.image-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 168px; overflow-y: auto; }
+.image-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 200px; overflow-y: auto; }
 .image-tile {
     display: flex;
     align-items: center;
@@ -597,8 +597,11 @@ details[open] summary { margin-bottom: 9px; }
     background: var(--se-input);
     max-width: 100%;
 }
-.image-tile img { width: 52px; height: 52px; object-fit: cover; border-radius: 4px; flex: none; }
+.image-tile img { width: 72px; height: 72px; object-fit: cover; border-radius: 4px; flex: none; }
 .image-facts { display: flex; flex-direction: column; min-width: 0; }
+.image-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
+.image-options input.image-label { width: 140px; padding: 2px 6px; font-size: 12px; }
+.image-options label { display: flex; align-items: center; gap: 5px; font-size: 12px; margin: 0; cursor: pointer; }
 .image-name { font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A file is being dragged over the page: it can be let go of anywhere. */
 html.dropping-image #main { outline: 2px dashed var(--se-accent); outline-offset: -6px; }
@@ -607,6 +610,8 @@ html.dropping-image #main { outline: 2px dashed var(--se-accent); outline-offset
 .entry-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .card > .entry-images { margin: 0; padding: 0 14px 12px; }
 .entry-images a { display: block; line-height: 0; max-width: 100%; }
+.entry-images figure { margin: 0; max-width: 100%; }
+.entry-images figcaption { font-size: 12px; color: var(--se-txt-dim); margin-top: 3px; }
 .entry-images img {
     width: var(--shown); /* at most 360 x 240, worked out in entryImages */
     max-width: 100%;
@@ -621,6 +626,34 @@ html.dropping-image #main { outline: 2px dashed var(--se-accent); outline-offset
     border-radius: 6px;
     padding: 6px 10px;
 }
+
+/* ===== Picking pages of a PDF ===== */
+.pdf-dialog {
+    width: min(860px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+    margin: auto; /* a dialog is centered by its margins, which this sheet resets */
+    padding: 16px;
+    color: var(--se-txt);
+    background: var(--se-panel);
+    border: 1px solid var(--se-border);
+    border-radius: 8px;
+}
+/* Only while open: display on the element itself would show a closed one. */
+.pdf-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+.pdf-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.pdf-dialog h3, .pdf-dialog p { margin: 0; overflow-wrap: anywhere; }
+.pdf-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+    overflow-y: auto;
+    padding: 2px; /* room for the outline of a picked page */
+}
+button.pdf-page { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; }
+button.pdf-page[aria-pressed="true"] { outline: 2px solid var(--se-accent); outline-offset: -1px; }
+/* Sized before its page is drawn, so the grid does not move while you aim. */
+.pdf-thumb { display: flex; align-items: center; justify-content: center; width: 130px; height: 130px; }
+.pdf-thumb canvas { max-width: 100%; max-height: 100%; }
 
 /* ===== Rendered markdown (completed messages only) ===== */
 /* pre-wrap belongs to streaming plain text; rendered markdown manages its

@@ -18,7 +18,7 @@ import * as auth from './auth.ts';
 import { councilImages, councilToFiles, sessionToMarkdown } from './exportMd.ts';
 import { makeZip } from './zip.ts';
 import { searchSessions } from './search.ts';
-import { parseImage, parseImages } from './images.ts';
+import { cleanLabel, cleanPart, parseImage, parseImages } from './images.ts';
 import type { AppConfig, ChatConfig, CouncilConfig, Document, Endpoint, ImageRef, Persona, Presets, Session } from './types.ts';
 import {
   DEFAULT_COMPACT_TEMPLATE,
@@ -737,14 +737,19 @@ route('POST', '/api/sessions/import', async (req, res) => {
     const refs: ImageRef[] = [];
     for (const ref of list.slice(0, 64)) {
       const data = raw.images?.[String(ref?.id)];
+      const label = cleanLabel(ref?.label);
+      // A close-up with nothing ahead of it is a picture like any other.
+      const part = refs.length ? cleanPart(ref?.part) : undefined;
+      const about = { ...(label ? { label } : {}), ...(part ? { part } : {}) };
       if (typeof data === 'string') {
-        refs.push(...store.saveImages(me, id, [parseImage(ref?.name, data)]));
+        refs.push(...store.saveImages(me, id, [{ ...parseImage(ref?.name, data), ...about }]));
       } else {
         const side = (n: unknown) => (Number.isInteger(n) && (n as number) > 0 ? Math.min(n as number, 100_000) : 1);
         refs.push({
           id: store.newId(),
           type: ref?.type === 'image/jpeg' ? 'image/jpeg' : 'image/png',
           name: String(ref?.name ?? 'image').slice(0, 120),
+          ...about,
           width: side(ref?.width),
           height: side(ref?.height),
           bytes: 0,

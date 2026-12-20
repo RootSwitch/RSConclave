@@ -2,7 +2,7 @@
 
 > Send one prompt to several models and have another consolidate the answers. Or seat two
 > models at a roundtable and let them argue it out, turn by turn. A self-hosted web UI for
-> local LLMs - no dependencies, no build step, no telemetry.
+> local LLMs - nothing to install but Node, no build step, no telemetry.
 
 RSConclave runs as a container next to your inference box rather than as an app on one
 machine, so the same sessions, personas and history are there from your desktop or your phone.
@@ -27,8 +27,10 @@ below already in progress. Nothing runs behind it, so nothing generates; everyth
 negotiate a settlement. Every seat is its own model plus persona, and the gate bar under the
 transcript decides who speaks next - Step for one turn, Auto xN to let them run.*
 
-The no-dependencies claim is literal: Node runs the TypeScript server directly via type
-stripping and the frontend is vanilla HTML/JS/CSS - nothing to compile, nothing to install.
+Node runs the TypeScript server directly via type stripping and the frontend is vanilla
+HTML/JS/CSS - nothing to compile, nothing to install. One folder in the repo was not written for
+it: a copy of Mozilla's [PDF.js](public/vendor/pdfjs/README.md), which your browser loads only if
+you attach a PDF.
 
 ## At a glance
 
@@ -39,8 +41,8 @@ stripping and the frontend is vanilla HTML/JS/CSS - nothing to compile, nothing 
   A seat can be a model, or it can be you.
 - **Pipeline** - chain stages, each stage's template receiving the previous stage's output.
 
-In a chat or a council you can attach **images** for models that can see them - paste, drop, or
-pick. See [Images](#images).
+In a chat or a council you can attach **images** for models that can see them, or pages of a
+**PDF** - paste, drop, or pick. See [Images](#images).
 
 What carries across all four: **personas** are written once and layered onto any seat, models
 are **discovered from the endpoint** rather than typed, any session **forks** from any message,
@@ -346,8 +348,8 @@ screen where Stop can reach it.
 
 ## Images
 
-In Chat and Council, **Attach image**, paste into the box, or drop a file anywhere on the page.
-Up to eight go with one message. In a council, every member is shown the same ones; the
+In Chat and Council, **Attach image or PDF**, paste into the box, or drop a file anywhere on the
+page. Up to eight go with one message. In a council, every member is shown the same ones; the
 consolidator is not, since its job is to weigh the answers, but it is told there were some.
 Roundtable and Pipeline take text only for now.
 
@@ -358,11 +360,33 @@ only. Ollama refuses the whole request when a text-only model is given an image,
 are marked before you run anything, and the server will not start a run with one in it. A server
 that does not say what its models can do is left to answer for itself.
 
+**A PDF becomes images of its pages.** Pick the pages you want, up to the same eight; a one-page
+file is simply attached. Your browser draws them, so neither your server nor a model is ever given
+the PDF itself, and what a model sees is the page as you see it, with none of the text behind it.
+A file that needs a password is refused.
+
+**Give each one a label.** "Before" and "After" on two diagrams are sent with them, so your
+message can call them that. Without one, a model knows only the order they came in.
+
+**Tick close-ups for small print.** Models shrink what they are shown, and what becomes too small
+to read is not always admitted: shown a 17 x 11 inch network diagram with 8-point labels, Gemma 4
+12B gave an address, a port, and a VLAN pair for all 16 switches and had none of the 48 right.
+Close-ups send the same image again as four enlarged, overlapping quarters. With them it had 47 of
+48. Inkling 2 and Qwen4, which shrink images less, had all 48 either way. Close-ups cost up to
+five times the tokens, so they are off until you tick the box. A page of a PDF is redrawn for
+each, which keeps it sharp; a photo or a screenshot is cut from the original, and has no more
+detail than that.
+
+**Reading is not comparing.** Asked what changed between two such pages, with close-ups of both,
+Qwen4 named all three changes and nothing else. Gemma 4 12B answered that there were none. A
+before and after is worth a council, or at least a model you have tried on one you know.
+
 **What is sent.** Your browser redraws each image before it leaves the page: at most 4 million
 pixels, as a PNG, or as a JPEG for a photo. Vision models shrink what they get to around 2 million
 anyway. Redrawing also drops everything that is not the picture, which in a phone photo includes
 where and when it was taken. The file's name is shown to you and kept in exports, and is never
-sent to a model.
+sent to a model. If you labeled an image or ticked close-ups, a few lines ahead of your message
+say which image is which.
 
 **What it costs.** An image stays in the conversation, so it is sent again on every later turn.
 Models charge differently for one: a 1280 x 800 screenshot was 275 tokens on Gemma 4 12B, 643 on
@@ -394,9 +418,9 @@ The complete list:
 2. **A browser.**
 3. **Network reachability** to whatever endpoint you configure in Settings.
 
-That is all. Zero npm packages, no build step, no bundler, no database. The repo you cloned is
-the whole thing. There is a `package.json`, but only to name the project and hold a few
-scripts - its `dependencies` are empty, and `npm install` installs nothing.
+That is all. No npm packages, no build step, no bundler, no database. The repo you cloned is the
+whole thing, the copy of PDF.js included. There is a `package.json`, but only to name the project
+and hold a few scripts - its `dependencies` are empty, and `npm install` installs nothing.
 
 ### Start it
 
@@ -761,4 +785,6 @@ exercise all four modes.
 
 ## License
 
-Public domain, via the [Unlicense](LICENSE).
+Public domain, via the [Unlicense](LICENSE). The exception is `public/vendor/pdfjs`, which is
+Mozilla's and under the Apache License 2.0; [its README](public/vendor/pdfjs/README.md) says
+where each file came from.

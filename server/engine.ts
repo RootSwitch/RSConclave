@@ -37,7 +37,7 @@ import { fillTemplate, renderSourceText, renderTranscriptText, stripThink } from
 import { estimateMessages, OLLAMA_DEFAULT_NUM_CTX } from './tokens.ts';
 import { broadcast } from './sse.ts';
 import { InputError } from './errors.ts';
-import { canSee } from './images.ts';
+import { canSee, withImageLegend } from './images.ts';
 
 interface Active {
   owner: string;
@@ -360,16 +360,26 @@ export function requireCouncilSight(members: CouncilMember[], session?: Session)
       : 'Remove the image, or uncheck '}${blind.length === 1 ? 'that member' : 'those members'}.`, session);
 }
 
-/** Fill in the bytes of every image as the messages go out. */
+/**
+ * Fill in the bytes of every image as the messages go out, and say which is
+ * which. Last of all, because the numbers in the legend are places in the list
+ * that is really sent: after two turns were merged, and without what is gone.
+ */
 function withImageData(a: Active, messages: ChatMessage[]): ChatMessage[] {
   return messages.map((m) => {
     if (!m.images?.length) return m;
     let missing = 0;
+    let gone = false;
     const images = [];
     for (const image of m.images) {
       const stored = store.loadImage(a.owner, a.session.id, image.id);
-      if (stored) images.push({ ...image, type: stored.type, data: stored.data.toString('base64') });
-      else missing++;
+      if (!image.part) {
+        gone = !stored;
+        if (gone) missing++;
+      }
+      // Close-ups of a picture that is gone would be read as parts of whichever
+      // one is ahead of them, so they go with it.
+      if (stored && !gone) images.push({ ...image, type: stored.type, data: stored.data.toString('base64') });
     }
     /*
      * A file that has gone (a backup restored without its images folder, a
@@ -377,9 +387,10 @@ function withImageData(a: Active, messages: ChatMessage[]): ChatMessage[] {
      * transcript shows a placeholder where the picture was, and the model is
      * told, so it does not guess at what "this" referred to.
      */
+    const words = withImageLegend(m.content, images);
     const content = missing
-      ? `${m.content}\n\n(${missing === 1 ? 'An image' : `${missing} images`} attached here can no longer be shown.)`
-      : m.content;
+      ? `${words}\n\n(${missing === 1 ? 'An image' : `${missing} images`} attached here can no longer be shown.)`
+      : words;
     return { role: m.role, content, ...(images.length ? { images } : {}) };
   });
 }

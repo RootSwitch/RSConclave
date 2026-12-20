@@ -1,4 +1,5 @@
 // Rough token estimation (~4 chars/token) for context budgeting.
+import { withImageLegend } from './images.ts';
 import type { ChatMessage, ImageRef } from './types.ts';
 
 export function estimate(text: string): number {
@@ -29,7 +30,7 @@ export function imageTokens(image: Pick<ImageRef, 'width' | 'height'>): number {
 export function estimateMessages(messages: ChatMessage[]): number {
   let total = 0;
   for (const m of messages) {
-    total += estimate(m.content) + 4; // small per-message overhead
+    total += estimate(withImageLegend(m.content, m.images)) + 4; // small per-message overhead
     for (const image of m.images ?? []) total += imageTokens(image);
   }
   return total;

@@ -6,3 +6,7 @@
 # is the entry point for anyone handed the app on Windows.
 *.cmd text eol=crlf
 * text=auto
+
+# Someone else's files, kept byte for byte: npm test compares their hashes, and
+# converting line endings would change every one of them.
+public/vendor/** -text

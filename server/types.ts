@@ -242,15 +242,26 @@ export interface ImageRef {
   id: string;
   type: 'image/png' | 'image/jpeg';
   name: string; // as it was called on your machine; shown and exported, never sent to a model
+  label?: string; // what you called it here ("Before"); sent, unlike the name
+  /*
+   * Set on a close-up: which part of the image ahead of it in the list this is.
+   * Close-ups are images in their own right, so copying, exporting, importing
+   * and deleting a session's images need to know nothing about them.
+   */
+  part?: ImagePart;
   width: number;
   height: number;
   bytes: number;
 }
 
+export type ImagePart = 'top left' | 'top right' | 'bottom left' | 'bottom right';
+
 /** An image that has been checked but not stored yet. */
 export interface NewImage {
   type: ImageRef['type'];
   name: string;
+  label?: string;
+  part?: ImagePart;
   width: number;
   height: number;
   data: Buffer;
@@ -278,7 +289,7 @@ export interface TranscriptEntry {
    */
   namesHidden?: boolean;
   text: string;
-  images?: ImageRef[]; // user turns only
+  images?: ImageRef[]; // user turns only; a close-up follows the image it is from
   error?: string;
   stats?: EntryStats;
   // The model stopped because it hit its token limit, not because it finished.

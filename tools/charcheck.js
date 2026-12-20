@@ -20,13 +20,15 @@ const BANNED = [
     [0x201C, 'curly quote'], [0x201D, 'curly quote'],
     [0x2018, 'curly quote'], [0x2019, 'curly quote']
 ];
+// Not written here, and kept exactly as its author published it.
+const VENDOR = 'public/vendor/';
 const NAMES = new Map(BANNED.map(([cp, name]) => [String.fromCodePoint(cp), name]));
 const BAD = new RegExp('[' + BANNED.map(([cp]) => String.fromCodePoint(cp)).join('') + ']');
 const NUL = String.fromCharCode(0);
 
 let files;
 try {
-    files = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
+    files = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter((f) => f && !f.startsWith(VENDOR));
 } catch (_) {
     console.error('charcheck: not a git checkout - nothing to scan');
     process.exit(0);

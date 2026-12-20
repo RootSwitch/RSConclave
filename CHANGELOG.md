@@ -3,7 +3,7 @@
 ## Unreleased
 
 **You can show a model a picture.** Chats and councils were text only, although
-many local models can see. Both now have **Attach image**, and take a paste into
+many local models can see. Both now have an attach button, and take a paste into
 the box or a file dropped anywhere on the page, up to eight a message. In a
 council every member is shown the same images; the consolidator is told there
 were some and reads only the answers. Roundtables and pipelines are still text
@@ -21,6 +21,28 @@ refused by name with your message still in the box. The size estimates and the
 context meter count images, at the highest rate of the three models measured.
 The per-answer zip includes them, and View JSON carries them so that an import
 brings them back.
+
+**A PDF can be attached, as pictures of its pages.** A diagram that only existed
+as a PDF had to be turned into a screenshot first. **Attach image or PDF** now
+takes one, shows its pages to pick from, and draws the ones you pick in your
+browser. The file itself goes nowhere. This brings in the first code in the repo
+that was not written for it: Mozilla's PDF.js, about 2 MB in
+`public/vendor/pdfjs`, unchanged, with its license, its source, and a checksum
+for every file that `npm test` verifies. It is loaded when you attach a PDF and
+not before.
+
+**Small print on a dense diagram can be read.** Vision models shrink an image to
+a size of their own, and one that can no longer read a label may invent it
+instead of saying so: shown a 17 x 11 inch network diagram, Gemma 4 12B listed
+believable addresses for all 16 switches, every one wrong. **close-ups** on an
+attached image also sends it as four enlarged, overlapping quarters, which took
+that from 0 to 47 of 48 addresses, ports, and VLANs. It is off by default, since
+it costs up to five times the tokens, and the estimates count it.
+
+**Two images can be told apart.** File names are never sent, so a model shown a
+before and an after had only their order to go by. An image can now be given a
+label, which is sent with it, shown under it in the transcript, and kept by
+forks, clones, exports, and imports. The consolidator is told the labels too.
 
 **Models that can see say so in the pickers.** Whether a model takes images was
 only in the hover text, so finding one meant hovering over each. Every model
