@@ -23,6 +23,10 @@ import type { CouncilConfig, ImageRef, Session, TranscriptEntry } from '../types
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsconclave-images-'));
 process.env.RSCONCLAVE_DATA = dataDir;
 const store = await import('../store.ts');
+// Checked rather than trusted. Static imports run before the line above that
+// sets the folder, so one that came to load store.ts would win, and everything
+// below would be written into the real one.
+assert.equal(store.DATA_DIR, dataDir);
 const engine = await import('../engine.ts');
 
 /** A real PNG of any size: one flat color. */

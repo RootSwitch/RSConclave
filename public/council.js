@@ -386,7 +386,7 @@ const Council = {
     }
     f.sightEl.classList.toggle('hidden', !blind.length);
     f.sightEl.replaceChildren(...(blind.length ? [
-      `${blind.length} of ${checked} checked ${blind.length === 1 ? 'member' : 'members'} cannot see images`,
+      `${blind.length} of ${checked} checked ${checked === 1 ? 'member' : 'members'} cannot see images`,
       el('button', { class: 'mini', onclick: () => {
         for (const row of blind) row.cb.checked = false;
         this.refreshFit();
