@@ -11,8 +11,9 @@ from nothing.
 
 **The one rule that shapes everything:** a single GPU serves one model at a
 time. Ollama swaps models in and out as requests arrive, which is exactly
-why RSConclave runs its councils and roundtables sequentially. Plan around
-that rather than fighting it.
+why RSConclave gives each box one model to run at a time. Plan around that
+rather than fighting it. A second box is the way to go faster: a council with
+members on both keeps both working.
 
 ---
 

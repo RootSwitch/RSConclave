@@ -51,14 +51,9 @@
       <span id="import-slot"></span>
       <button id="nav-settings" class="nav-btn">Settings</button>
       <div id="status-strip" class="hidden">
-        <div id="status-phase"></div>
+        <div id="status-turns"></div>
         <label id="hide-think-toggle" class="muted" title="Show only the answer while a model streams. The reasoning still happens and the finished message still carries the full expandable fold - this only hides the live scratch work.">
           <input type="checkbox" id="hide-think-box"> hide reasoning</label>
-        <div id="context-meter-wrap" class="hidden">
-          <div id="context-meter"><div id="context-meter-fill"></div></div>
-          <span id="context-meter-label"></span>
-        </div>
-        <div id="reply-meter" class="hidden" title="Estimated while the reply streams, counting from its first token, so loading the model is left out. The server's exact count replaces it when the turn ends."></div>
       </div>
       <h2>On the box</h2>
       <div id="box-status"></div>

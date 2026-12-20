@@ -520,7 +520,7 @@ const Chat = {
     if (st.phase === 'generating') {
       this.composeBar.append(el('div', { class: 'row' },
         el('span', { class: 'gen-indicator blink' },
-          st.waitingFirstToken ? loadingText(st) : 'responding…'),
+          onlyTurn()?.waitingFirstToken ? loadingText(onlyTurn()) : 'responding…'),
         el('span', { class: 'grow' }),
         el('button', { class: 'danger', onclick: () => Api.cancel().catch(() => {}) }, 'Cancel'),
       ));

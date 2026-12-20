@@ -588,7 +588,7 @@ const Roundtable = {
     if (st.phase === 'generating') {
       this.gateBar.append(el('div', { class: 'row' },
         el('span', { class: 'gen-indicator blink' },
-          st.waitingFirstToken ? loadingText(st) : `${respondingText(st)}…`),
+          onlyTurn()?.waitingFirstToken ? loadingText(onlyTurn()) : `${respondingText(onlyTurn())}…`),
         (st.autoRemaining ?? 0) > 0 ? el('span', { class: 'muted' }, `auto: ${st.autoRemaining} more`) : null,
         el('span', { class: 'grow' }),
         (st.autoRemaining ?? 0) > 0

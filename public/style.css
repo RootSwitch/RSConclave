@@ -390,24 +390,31 @@ details[open] summary { margin-bottom: 9px; }
     padding: 8px 9px;
     font-size: 12px;
 }
-#status-phase { color: var(--se-txt); }
-#context-meter {
+/* One per box at work; a council across several boxes has several. */
+.status-turn + .status-turn {
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px solid var(--se-border);
+}
+#hide-think-toggle { display: block; margin-top: 5px; }
+.status-phase { color: var(--se-txt); }
+.context-meter {
     height: 5px;
     background: var(--se-input);
     border-radius: 3px;
     margin: 7px 0 3px;
     overflow: hidden;
 }
-#context-meter-fill { height: 100%; background: var(--se-up); width: 0; }
-#context-meter-fill.warn { background: var(--se-warn); }
-#context-meter-fill.crit { background: var(--se-down); }
-#context-meter-label {
+.context-meter-fill { height: 100%; background: var(--se-up); width: 0; }
+.context-meter-fill.warn { background: var(--se-warn); }
+.context-meter-fill.crit { background: var(--se-down); }
+.context-meter-label {
     font-family: ui-monospace, Consolas, monospace;
     font-size: 11px;
     color: var(--se-txt-dim);
 }
-#context-meter-label.ctx-overflow { color: var(--se-down); font-weight: 600; }
-#reply-meter {
+.context-meter-label.ctx-overflow { color: var(--se-down); font-weight: 600; }
+.reply-meter {
     font-family: ui-monospace, Consolas, monospace;
     font-size: 11px;
     color: var(--se-txt-dim);

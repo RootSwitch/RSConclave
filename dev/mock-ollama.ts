@@ -1,10 +1,13 @@
 // Fake Ollama server for testing without the GPU box.
 // Run: node dev/mock-ollama.ts   (listens on 127.0.0.1:11435)
+// A second box for parallel councils: the same with MOCK_HOST=127.0.0.2, which
+// the app counts as another machine.
 // Streams canned tokens at ~30 tok/s, honors client abort, simulates model-load delay.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 
 const PORT = Number(process.env.MOCK_PORT ?? 11435);
+const HOST = process.env.MOCK_HOST ?? '127.0.0.1';
 const MODELS = ['mock-sage:30b', 'mock-scribe:13b', 'mock-jester:7b', 'mock-cutoff:7b', 'mock-looper:7b', 'mock-oracle:12b'];
 // The two that report the vision capability. The others refuse an image the
 // way Ollama does, so a seat that cannot see can be tried here too.
@@ -166,6 +169,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`mock-ollama listening on http://127.0.0.1:${PORT} with models: ${MODELS.join(', ')}`);
+server.listen(PORT, HOST, () => {
+  console.log(`mock-ollama listening on http://${HOST}:${PORT} with models: ${MODELS.join(', ')}`);
 });

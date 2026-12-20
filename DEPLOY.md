@@ -225,8 +225,9 @@ threat than the one this design is answering.
   deleting the last user", so everyone with an account can manage accounts.
 
 **One GPU, one generation**
-- Runs are strictly sequential across users, because the box holds one model at
-  a time. A second person sees "box busy" - never whose run, never its content -
+- Runs are strictly sequential across users, because a box holds one model at a
+  time. That covers every box at once: one person's council may be using all of
+  them. A second person sees "box busy" - never whose run, never its content -
   and can start theirs the moment it finishes. This is the hardware truth the
   whole design rests on, not a limitation to work around, and telling people
   before they ask turns a bug report into understood behaviour.

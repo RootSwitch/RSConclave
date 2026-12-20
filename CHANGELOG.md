@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+**A council across several boxes keeps all of them working.** Members were asked
+one after another even when they sat on different machines, so one card idled
+while the other wrote, and a large model on one box held up every model on the
+other. Each box now works through its own members in order, at the same time as
+the others, and a run takes as long as the busiest box. Both answers stream as
+they are written, cards and transcript stay in seat order whichever box starts
+first, and the sidebar has a block for each. The consolidator still waits for
+every answer. Councils saved before this run their boxes together too.
+
+Boxes are told apart by address, so two ports on one machine still take turns.
+Two addresses that are secretly one machine would be handed two models at once,
+which is what unticking **run both boxes at the same time** is for; the box shows
+up in the setup once the members you ticked are on more than one.
+
+**Skip gives up on the card it is on, and Cancel stops every box.** Skip used to
+mean whichever answer was being written, which is no longer one thing. A box that
+is down now costs only its own members. And a council naming an endpoint that has
+been deleted says so before asking anyone, where it used to collect the answers
+ahead of that seat and then stop.
+
 **You can show a model a picture.** Chats and councils were text only, although
 many local models can see. Both now have an attach button, and take a paste into
 the box or a file dropped anywhere on the page, up to eight a message. In a

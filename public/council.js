@@ -144,6 +144,14 @@ const Council = {
     const consolidatorSel = el('select', {});
     const templateEl = el('textarea', { rows: 7 }, App.presets.consolidatorTemplate || '');
     const unloadEl = el('input', { type: 'checkbox' });
+    const parallelEl = el('input', { type: 'checkbox' });
+    parallelEl.checked = true;
+    const parallelText = el('span', {});
+    const parallelRow = el('div', { class: 'row hidden' },
+      el('label', { title: 'Each box asks its own members in order while the others do the same, so the run takes as long as the '
+        + 'busiest box rather than all of them added up. The consolidator still waits for every answer. Untick this if two of '
+        + 'these addresses are really the same machine: it would be handed two models at once.' },
+      parallelEl, ' ', parallelText));
     const ballotEl = el('input', {
       placeholder: 'e.g. Yes, No, Needs more information',
       title: 'Leave blank for a normal council. Two or more options turns on ballot mode.',
@@ -184,7 +192,7 @@ const Council = {
       onclick: () => this.fitPrompt(),
     }, 'Fit this prompt');
 
-    this.form = { promptEl, consolidatorSel, templateEl, unloadEl, ballotEl, consolidateEl, hideNamesEl: hideNames.box, consolidatorCtxEl,
+    this.form = { promptEl, consolidatorSel, templateEl, unloadEl, parallelEl, parallelRow, parallelText, ballotEl, consolidateEl, hideNamesEl: hideNames.box, consolidatorCtxEl,
       consolidatorMaxOutEl, consolidatorReasoningEl, syncConsolidatorCtx, errEl, memberRows: [], modelListEl,
       promptSizeEl, fitSummaryEl, consolidatorFitEl, fitBtn, docState, attached, sightEl };
     const attach = imageAttach(attached, { textarea: promptEl, onChange: () => this.refreshFit() });
@@ -243,8 +251,9 @@ const Council = {
       sightEl,
       el('div', { class: 'row' }, attach.button, promptSizeEl, fitSummaryEl, el('span', { class: 'grow' }), fitBtn),
       documentsFold(docState, () => this.refreshFit()),
-      el('label', {}, 'Council members (queried in order, one at a time - ＋ adds the same model again, e.g. at another temperature)'),
+      el('label', {}, 'Council members (asked in order, one at a time on each box - ＋ adds the same model again, e.g. at another temperature)'),
       modelListEl,
+      parallelRow,
       el('div', { class: 'row' },
         el('label', { title: 'Off: run the members and stop, leaving their answers side by side. You can still consolidate later from the session.' },
           consolidateEl, ' consolidate the answers'),
@@ -384,6 +393,9 @@ const Council = {
         if (cannotSee) blind.push(row);
       }
     }
+    const boxes = new Set(f.memberRows.filter((r) => r.cb.checked).map((r) => boxOf(r.endpointId))).size;
+    f.parallelRow.classList.toggle('hidden', boxes < 2);
+    f.parallelText.textContent = `run ${boxes === 2 ? 'both' : `all ${boxes}`} boxes at the same time`;
     f.sightEl.classList.toggle('hidden', !blind.length);
     f.sightEl.replaceChildren(...(blind.length ? [
       `${blind.length} of ${checked} checked ${checked === 1 ? 'member' : 'members'} cannot see images`,
@@ -557,6 +569,7 @@ const Council = {
       },
       documentIds: f.docState.ids.length ? f.docState.ids : undefined,
       unloadBetweenModels: f.unloadEl.checked,
+      oneAtATime: f.parallelEl.checked ? undefined : true,
       skipConsolidation: f.consolidateEl.checked ? undefined : true,
       hideModelNames: (f.consolidateEl.checked && f.hideNamesEl.checked) || undefined,
       // One option is not a ballot, it is a leading question - so anything under
@@ -620,6 +633,7 @@ const Council = {
     f.consolidatorCtxEl.value = config.consolidator.params?.num_ctx ?? '';
     setReasoning(f.consolidatorReasoningEl, config.consolidator.params?.reasoning);
     f.unloadEl.checked = !!config.unloadBetweenModels;
+    f.parallelEl.checked = !config.oneAtATime;
     // A preset saved before this setting existed carries nothing, and
     // consolidating was what those runs did.
     f.consolidateEl.checked = !config.skipConsolidation;
@@ -744,7 +758,9 @@ const Council = {
     // Council was the one view that never surfaced a run failure: a preset
     // whose endpoint was deleted went straight to 'done' with no members and no
     // explanation. Chat, roundtable and pipeline all render this already.
-    if (App.isActiveSession() && App.runState.lastError) {
+    // Not while it runs: with boxes side by side, one of them failing is that
+    // member's error, and its own card already says so.
+    if (isActive && !generating && App.runState.lastError) {
       this.cardsWrap.append(el('div', { class: 'card' },
         el('div', { class: 'card-header' },
           el('span', { class: 'model-name' }, 'Run failed'),
@@ -752,8 +768,21 @@ const Council = {
         el('div', { class: 'card-body error-text' }, App.runState.lastError)));
     }
     if (cfg.ballot?.length) this.cardsWrap.append(this.buildTallyCard(session, cfg.ballot));
+    /*
+     * Members that have not started on the latest prompt. Each keeps its place
+     * among the answers, so a card does not move when its turn comes.
+     */
+    const lastUserIdx = session.entries.findLastIndex((e) => e.kind === 'user');
+    const afterUser = session.entries.slice(lastUserIdx + 1);
+    const queued = generating
+      ? cfg.members.map((_, i) => i).filter((i) => !afterUser.some((e) => e.memberIndex === i))
+      : [];
+    const queuedUpTo = (seat) => {
+      while (queued.length && queued[0] < seat) this.cardsWrap.append(this.buildQueuedCard(session, queued.shift()));
+    };
     let userCount = 0;
-    for (const entry of session.entries) {
+    for (const [i, entry] of session.entries.entries()) {
+      if (i > lastUserIdx && entry.memberIndex >= 0) queuedUpTo(entry.memberIndex);
       if (entry.kind === 'user') {
         userCount++;
         // The prompt is the single most reusable string in a council - it is
@@ -770,20 +799,9 @@ const Council = {
       }
     }
 
-    // queued placeholders for members that haven't answered the latest prompt yet
+    queuedUpTo(Infinity);
+
     if (generating) {
-      const lastUserIdx = session.entries.findLastIndex((e) => e.kind === 'user');
-      const afterUser = session.entries.slice(lastUserIdx + 1);
-      cfg.members.forEach((m, i) => {
-        if (!afterUser.some((e) => e.memberIndex === i)) {
-          this.cardsWrap.append(el('div', { class: 'card' },
-            el('div', { class: 'card-header' },
-              el('span', { class: 'model-name' }, letterPrefix(session, i),
-                ...hostedModel(hostName(m.endpointId), m.model)),
-              el('span', { class: 'badge' }, 'queued')),
-            el('div', { class: 'card-body' })));
-        }
-      });
       // Not when consolidation was switched off for this council: the engine
       // never calls the consolidator then, and this card announced it anyway.
       if (!cfg.skipConsolidation && !afterUser.some((e) => e.kind === 'consolidation')) {
@@ -800,9 +818,18 @@ const Council = {
     this.renderFollowup(session, generating);
   },
 
+  buildQueuedCard(session, seat) {
+    const m = session.config.members[seat];
+    return el('div', { class: 'card' },
+      el('div', { class: 'card-header' },
+        el('span', { class: 'model-name' }, letterPrefix(session, seat), ...hostedModel(hostName(m.endpointId), m.model)),
+        el('span', { class: 'badge' }, 'queued')),
+      el('div', { class: 'card-body' }));
+  },
+
   buildEntryCard(session, entry, generating) {
     const isConsolidation = entry.kind === 'consolidation';
-    const complete = entryComplete(entry, generating && entry === session.entries.at(-1));
+    const complete = entryComplete(entry, generating && App.live.has(entry.id));
     const actions = [copyButton(() => entry.text), forkButton(session.id, entry.id)];
     /*
      * The answer you want to argue with. A follow-up round asks every member
@@ -847,7 +874,7 @@ const Council = {
         actions.push(el('button', {
           class: 'mini',
           title: 'Give up on this model and move to the next member. The answers already collected are kept.',
-          onclick: () => Api.councilSkip().catch((e) => alert(e.message)),
+          onclick: () => Api.councilSkip(entry.id).catch((e) => alert(e.message)),
         }, 'Skip'));
       }
       actions.push(el('button', {
@@ -859,7 +886,7 @@ const Council = {
 
     const body = el('div', { class: 'card-body', dataset: { entryBody: entry.id } });
     if (complete) renderEntryText(body, entry.text, entry.kind);
-    else body.textContent = entry.text;
+    else body.textContent = liveText(entry.text);
 
     return el('div', { class: `card${isConsolidation ? ' consolidation' : ''}` },
       el('div', { class: 'card-header' },
@@ -939,6 +966,20 @@ const Council = {
     this.renderCards();
   },
 };
+
+/**
+ * Which computer an endpoint is on: the browser's copy of boxOf in
+ * server/council.ts, which decides. This one only words the checkbox.
+ */
+function boxOf(endpointId) {
+  const url = endpointOf(endpointId)?.baseUrl ?? '';
+  try {
+    const host = new URL(url).hostname;
+    return host === '127.0.0.1' || host === '[::1]' ? 'localhost' : host;
+  } catch {
+    return url;
+  }
+}
 
 /*
  * Once, at module scope, not per setup build. /api/show lands well after the

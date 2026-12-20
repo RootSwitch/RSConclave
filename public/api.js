@@ -126,6 +126,6 @@ const Api = {
   getPs: () => Api._json('/api/ps'),
 
   cancel: () => Api._post('/api/cancel'),
-  councilSkip: () => Api._post('/api/council/skip'),
+  councilSkip: (entryId) => Api._post('/api/council/skip', { entryId }),
   getState: () => Api._json('/api/state'),
 };

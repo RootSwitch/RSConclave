@@ -70,12 +70,12 @@ async function skipDuring(when) {
       // SSE), so "has text" never matches mid-stream. Streaming member 1 =
       // its entry exists without stats and the first token has arrived.
       if (m0done && cur?.kind === 'participant' && cur.memberIndex === 1
-          && cur.stats === undefined && st.waitingFirstToken !== true) {
+          && cur.stats === undefined && st.turns?.[0]?.waitingFirstToken !== true) {
         await sleep(1500); // well inside the stream, not the first instant
         await api('POST', '/api/council/skip', {}); skipped = true;
       }
     } else { // loading
-      if (m0done && st.currentSpeaker && st.waitingFirstToken) {
+      if (m0done && st.turns?.[0]?.waitingFirstToken) {
         await api('POST', '/api/council/skip', {}); skipped = true;
       }
     }
@@ -118,7 +118,7 @@ console.log('\n=== cancel mid-stream still stops the whole council ===');
     const st = await api('GET', '/api/state');
     const s = await api('GET', `/api/sessions/${sessionId}`);
     const cur = s.entries.at(-1);
-    if (cur?.kind === 'participant' && cur.stats === undefined && st.waitingFirstToken !== true) {
+    if (cur?.kind === 'participant' && cur.stats === undefined && st.turns?.[0]?.waitingFirstToken !== true) {
       await sleep(800);
       await api('POST', '/api/cancel', {});
       cancelled = true;

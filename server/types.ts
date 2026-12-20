@@ -166,6 +166,13 @@ export interface CouncilConfig {
   consolidator: CouncilMember & { template: string };
   unloadBetweenModels?: boolean; // keep_alive: "0" per member call
   /*
+   * Members on different boxes answer at the same time unless this is set. It
+   * is for the two addresses that turn out to be one machine, and is recorded
+   * as the exception, so a council saved before this existed runs its boxes
+   * side by side too.
+   */
+  oneAtATime?: boolean;
+  /*
    * Run the members and stop. Sometimes a spread of separate answers IS the
    * output and comparing them adds nothing - and the consolidation is an extra
    * call, on the biggest context of the run, often to the most expensive model.
@@ -366,11 +373,29 @@ export interface RunState {
   sessionId: string | null;
   mode?: SessionMode;
   phase: RunPhase;
-  currentSpeaker?: string;
-  currentHost?: string; // the endpoint it is running on, by name
+  // Every answer being written now: more than one only in a council whose
+  // members sit on several boxes. Set only while generating.
+  turns?: TurnState[];
   nextSpeaker?: string;
   nextParticipantId?: string;
   autoRemaining?: number;
+  // The newest turn's, and still there after it ends: what a chat's next
+  // message will sit on top of. Each turn in flight has its own in `turns`.
+  contextPct?: number;
+  contextTokens?: number;
+  contextWindow?: number;
+  contextLocal?: boolean;
+  lastError?: string;
+  // Set only in the state served to NON-owners: the box is mid-generation on
+  // someone else's run. Carries no detail about whose or what, on purpose.
+  boxBusy?: boolean;
+}
+
+/** One answer being written: whose it is, where it runs, and how far it has got. */
+export interface TurnState {
+  entryId: string;
+  speaker: string;
+  host: string; // the endpoint it is running on, by name
   waitingFirstToken?: boolean;
   contextPct?: number; // uncapped - >100 means the window is overflowing
   contextTokens?: number; // estimated prompt tokens for the current/last turn
@@ -380,24 +405,18 @@ export interface RunState {
   // warning can say that. The meter hides entirely when the window is unknown.
   contextLocal?: boolean;
   /*
-   * Characters streamed so far in the turn being written, and its entry. The
-   * browser adds each token it receives on top, so its context meter can count
-   * the reply as it grows - and still count right after reconnecting mid-turn.
-   * Set only while generating.
+   * Characters streamed so far. The browser adds each token it receives on
+   * top, so its context meter can count the reply as it grows - and still count
+   * right after reconnecting mid-turn.
    */
-  generatedChars?: number;
+  chars?: number;
   /*
    * The same turn counted in stream frames, and how long ago its first one
    * arrived: what the live tokens-per-second figure is made of. Elapsed time
    * rather than a timestamp, because the browser's clock is not this one.
    */
-  generatedDeltas?: number;
-  generatingMs?: number;
-  generatingEntryId?: string;
-  lastError?: string;
-  // Set only in the state served to NON-owners: the box is mid-generation on
-  // someone else's run. Carries no detail about whose or what, on purpose.
-  boxBusy?: boolean;
+  deltas?: number;
+  ms?: number;
 }
 
 export interface ChatMessage {

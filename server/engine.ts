@@ -14,6 +14,7 @@ import type {
   CouncilMember,
   Document,
   Endpoint,
+  GenParams,
   MemoryEntry,
   NewImage,
   Persona,
@@ -22,6 +23,7 @@ import type {
   RunState,
   Session,
   TranscriptEntry,
+  TurnState,
 } from './types.ts';
 import { DEFAULT_PERSONAS } from './types.ts';
 import { getModelInfo, streamChat } from './providers.ts';
@@ -39,37 +41,50 @@ import { broadcast } from './sse.ts';
 import { InputError } from './errors.ts';
 import { canSee, withImageLegend } from './images.ts';
 
-interface Active {
-  owner: string;
-  session: Session;
-  abort: AbortController | null;
-  autoRemaining: number;
-  pauseRequested: boolean;
+/*
+ * One model answering. A run holds as many of these as there are answers being
+ * written: one at most, except in a council whose members sit on several boxes,
+ * where every box works at the same time (see runCouncil).
+ */
+interface Turn {
+  entryId: string;
+  memberIndex?: number;
+  speaker: string;
+  host: string;
+  abort: AbortController;
   /*
-   * Abandon the CURRENT member and carry on down the list, as opposed to
+   * Abandon THIS member and carry on down the list, as opposed to
    * pauseRequested which ends the run. One slow model should not cost you the
    * answers the others already gave.
    */
-  skipRequested?: boolean;
-  phase: RunState['phase'];
-  currentSpeaker?: string;
-  currentHost?: string;
+  skipRequested: boolean;
   waitingFirstToken: boolean;
   /*
-   * Characters streamed so far in the turn being written, and which entry.
-   * Kept here rather than counted only in the browser, because a browser that
-   * slept through half a turn reconnects to the tokens from then on - and a
-   * context meter counting from the reconnect would read low exactly when a
-   * long reasoning run is the thing being watched.
+   * Characters streamed so far. Kept here rather than counted only in the
+   * browser, because a browser that slept through half a turn reconnects to
+   * the tokens from then on - and a context meter counting from the reconnect
+   * would read low exactly when a long reasoning run is the thing being
+   * watched.
    */
-  liveChars?: number;
-  liveDeltas?: number;
-  liveSince?: number; // when its first token arrived, so a load is not charged to the rate
-  liveEntryId?: string;
+  chars: number;
+  deltas: number;
+  since?: number; // when its first token arrived, so a load is not charged to the rate
   contextPct?: number;
   contextTokens?: number;
   contextWindow?: number;
   contextLocal?: boolean;
+}
+
+interface Active {
+  owner: string;
+  session: Session;
+  turns: Turn[]; // in flight now, oldest first
+  // The newest one to start, kept after it ends: a chat projects its next
+  // message from the window and the prompt this one measured.
+  lastTurn?: Turn;
+  autoRemaining: number;
+  pauseRequested: boolean;
+  phase: RunState['phase'];
   // What this session's status was before it was reopened, so a re-run can put
   // it back. requireSession stamps 'active' on whatever it loads.
   resumedStatus?: Session['status'];
@@ -132,6 +147,20 @@ function firstEndpointOf(config: unknown): string | undefined {
   );
 }
 
+/** By seat rather than by start, so a box keeps its line in the sidebar from one member to the next. */
+const inSeatOrder = (turns: Turn[]): Turn[] =>
+  turns.toSorted((x, y) => (x.memberIndex ?? 0) - (y.memberIndex ?? 0));
+
+/** What a turn's prompt measured against its model's window. */
+function measured(t: Turn | undefined): Pick<TurnState, 'contextPct' | 'contextTokens' | 'contextWindow' | 'contextLocal'> {
+  return {
+    contextPct: t?.contextPct,
+    contextTokens: t?.contextTokens,
+    contextWindow: t?.contextWindow,
+    contextLocal: t?.contextLocal,
+  };
+}
+
 export function getState(username: string): RunState {
   if (!active || active.owner !== username) {
     return {
@@ -144,19 +173,19 @@ export function getState(username: string): RunState {
     sessionId: active.session.id,
     mode: active.session.mode,
     phase: active.phase,
-    currentSpeaker: active.currentSpeaker,
-    currentHost: active.currentHost,
     autoRemaining: active.autoRemaining || undefined,
-    waitingFirstToken: active.waitingFirstToken || undefined,
-    contextPct: active.contextPct,
-    contextTokens: active.contextTokens,
-    contextWindow: active.contextWindow,
-    contextLocal: active.contextLocal,
+    ...measured(active.lastTurn),
     lastError: active.lastError,
-    generatedChars: active.phase === 'generating' ? active.liveChars || undefined : undefined,
-    generatedDeltas: active.phase === 'generating' ? active.liveDeltas || undefined : undefined,
-    generatingMs: active.phase === 'generating' && active.liveSince ? Date.now() - active.liveSince : undefined,
-    generatingEntryId: active.phase === 'generating' ? active.liveEntryId : undefined,
+    turns: active.phase === 'generating' ? inSeatOrder(active.turns).map((t): TurnState => ({
+      entryId: t.entryId,
+      speaker: t.speaker,
+      host: t.host,
+      waitingFirstToken: t.waitingFirstToken || undefined,
+      ...measured(t),
+      chars: t.chars || undefined,
+      deltas: t.deltas || undefined,
+      ms: t.since ? Date.now() - t.since : undefined,
+    })) : undefined,
   };
   if (active.session.mode === 'roundtable' && (active.phase === 'awaiting_gate' || active.phase === 'auto_stepping')) {
     const cfg = active.session.config as RoundtableConfig;
@@ -236,11 +265,17 @@ function persist(): void {
   if (active) persistOf(active);
 }
 
-function addEntry(partial: Omit<TranscriptEntry, 'id' | 'ts'>, a: Active = active!): TranscriptEntry {
+/** Add an entry to the transcript: at the end, or at `position` when it belongs further up. */
+function addEntry(
+  partial: Omit<TranscriptEntry, 'id' | 'ts'> & { id?: string },
+  a: Active = active!,
+  position = a.session.entries.length,
+): TranscriptEntry {
   const entry: TranscriptEntry = { id: store.newId(), ts: new Date().toISOString(), ...partial };
-  a.session.entries.push(entry);
+  const before = a.session.entries[position]?.id;
+  a.session.entries.splice(position, 0, entry);
   persistOf(a);
-  broadcast('entry', entry, a.owner);
+  broadcast('entry', before ? { ...entry, before } : entry, a.owner);
   return entry;
 }
 
@@ -264,8 +299,6 @@ function launch(work: () => Promise<void>): void {
     }
     a.lastError = message;
     a.autoRemaining = 0;
-    a.abort = null;
-    a.waitingFirstToken = false;
     a.phase = a.session.mode === 'roundtable' ? 'awaiting_gate' : 'done';
     persistOf(a);
     broadcast('error-event', { message, recoverable: true }, a.owner);
@@ -407,6 +440,8 @@ async function runTurn(a: Active, opts: {
    * rather than leave them stitching two bubbles together by eye.
    */
   appendTo?: TranscriptEntry;
+  /** Where a new entry belongs. The end, when not given. */
+  position?: (entries: TranscriptEntry[]) => number;
 }): Promise<TranscriptEntry> {
   const ep = endpointById(opts.member.endpointId, a.session);
   const params = { ...opts.member.params };
@@ -420,7 +455,7 @@ async function runTurn(a: Active, opts: {
    * (assertIdle, chatSend, step, chatRegenerate, chatContinue, humanTurn...).
    * This block used to sit AFTER `await getModelInfo`, which is a network POST
    * with a 10s timeout on a model's first use - so for the whole of that window
-   * every guard passed and the run had no AbortController. Confirmed against a
+   * every guard passed and the run had nothing to abort. Confirmed against a
    * stub with a slow /api/show: pressing Enter twice in chat produced two user
    * entries, two concurrent /api/chat streams, and two replies, with the second
    * run's controller overwriting the first so Cancel only stopped one of them.
@@ -429,17 +464,44 @@ async function runTurn(a: Active, opts: {
    * setting the phase now means the second request - which is a separate tick -
    * is correctly rejected.
    */
-  a.abort = new AbortController();
+  const turn: Turn = {
+    // Known before the entry exists, so the state that says it is being written
+    // reaches the browser ahead of the entry itself.
+    entryId: opts.appendTo?.id ?? store.newId(),
+    memberIndex: opts.entrySeed.memberIndex,
+    speaker: opts.entrySeed.speaker,
+    host: ep.name,
+    abort: new AbortController(),
+    skipRequested: false,
+    waitingFirstToken: true,
+    chars: 0,
+    deltas: 0,
+  };
+  a.turns.push(turn);
+  a.lastTurn = turn;
   a.phase = 'generating';
-  a.currentSpeaker = opts.entrySeed.speaker;
-  a.currentHost = ep.name;
-  a.waitingFirstToken = true;
   a.lastError = undefined;
-  a.liveChars = 0;
-  a.liveDeltas = 0;
-  a.liveSince = undefined;
-  a.liveEntryId = undefined;
   pushState();
+  try {
+    return await writeTurn(a, turn, ep, params, opts);
+  } finally {
+    a.turns = a.turns.filter((t) => t !== turn);
+    // Other boxes may still be answering, and nothing else would say that this
+    // one has stopped. A lone turn is followed by a state of its own.
+    if (active === a && a.turns.length) pushState();
+  }
+}
+
+/** The part of runTurn that waits, once the turn is on the books. */
+async function writeTurn(
+  a: Active,
+  turn: Turn,
+  ep: Endpoint,
+  params: GenParams,
+  opts: Parameters<typeof runTurn>[1],
+): Promise<TranscriptEntry> {
+  const newEntry = () => addEntry(
+    { ...opts.entrySeed, id: turn.entryId, host: ep.name, text: '' }, a, opts.position?.(a.session.entries));
 
   /*
    * What to call an aborted turn. ONE function for every abort exit, because
@@ -452,7 +514,7 @@ async function runTurn(a: Active, opts: {
    * the real inference box, where mid-stream is where a Skip usually lands.
    */
   const abortLabel = () => (looped ? 'looping' as const
-    : a.skipRequested ? 'skipped' as const : 'cancelled' as const);
+    : turn.skipRequested ? 'skipped' as const : 'cancelled' as const);
   /*
    * The third way a turn gets aborted: nobody pressed anything, its reasoning
    * started repeating itself (see loopwatch.ts). Labelled 'looping' rather
@@ -476,10 +538,10 @@ async function runTurn(a: Active, opts: {
    */
   const info = await getModelInfo(ep, opts.member.model);
   const window = params.num_ctx ?? info?.numCtx ?? (ep.kind === 'ollama' ? OLLAMA_DEFAULT_NUM_CTX : undefined);
-  a.contextTokens = estimateMessages(opts.messages);
-  a.contextWindow = window;
-  a.contextPct = window ? Math.round((a.contextTokens / window) * 100) : undefined;
-  a.contextLocal = ep.kind === 'ollama';
+  turn.contextTokens = estimateMessages(opts.messages);
+  turn.contextWindow = window;
+  turn.contextPct = window ? Math.round((turn.contextTokens / window) * 100) : undefined;
+  turn.contextLocal = ep.kind === 'ollama';
   pushState(); // the context meter can only be filled in once the window is known
 
   /*
@@ -487,19 +549,16 @@ async function runTurn(a: Active, opts: {
    * exists that early, so the abort actually landed somewhere - honour it
    * instead of going on to start a generation nobody is waiting for.
    */
-  if (a.abort.signal.aborted) {
-    const stopped = opts.appendTo ?? addEntry({ ...opts.entrySeed, host: ep.name, text: '' }, a);
+  if (turn.abort.signal.aborted) {
+    const stopped = opts.appendTo ?? newEntry();
     stopped.error = abortLabel();
-    a.abort = null;
-    a.waitingFirstToken = false;
     persistOf(a);
     broadcast('entry', stopped, a.owner);
     return stopped;
   }
 
-  const entry = opts.appendTo ?? addEntry({ ...opts.entrySeed, host: ep.name, text: '' }, a);
+  const entry = opts.appendTo ?? newEntry();
   const baseText = opts.appendTo ? opts.appendTo.text : '';
-  a.liveEntryId = entry.id;
   try {
     /*
      * The second half of requireSight, for a conversation that already holds
@@ -515,19 +574,19 @@ async function runTurn(a: Active, opts: {
       model: opts.member.model,
       messages: withImageData(a, opts.messages),
       params,
-      signal: a.abort.signal,
+      signal: turn.abort.signal,
       onFirstToken: () => {
-        a.liveSince = Date.now();
-        a.waitingFirstToken = false;
+        turn.since = Date.now();
+        turn.waitingFirstToken = false;
         pushState();
       },
       onDelta: (delta) => {
-        a.liveChars = (a.liveChars ?? 0) + delta.length;
-        a.liveDeltas = (a.liveDeltas ?? 0) + 1;
+        turn.chars += delta.length;
+        turn.deltas++;
         broadcast('token', { entryId: entry.id, delta }, a.owner);
         if (!looped && watch(delta)) {
           looped = true;
-          a.abort?.abort();
+          turn.abort.abort();
         }
       },
     });
@@ -554,8 +613,11 @@ async function runTurn(a: Active, opts: {
     entry.error = result.aborted ? abortLabel()
       : result.doneReason === 'incomplete' ? 'the stream ended before the model finished'
       : undefined;
+    // One box failing while another answers is that member's error, on its own
+    // card. It is the run's only if nothing finished after it.
+    a.lastError = undefined;
   } catch (err: any) {
-    if (a.abort?.signal.aborted) {
+    if (turn.abort.signal.aborted) {
       // Same abort, two different intentions - and the transcript should say
       // which, because "I gave up on this model" and "I stopped the run" read
       // very differently a week later.
@@ -582,9 +644,6 @@ async function runTurn(a: Active, opts: {
       a.lastError = entry.error;
       broadcast('error-event', { message: entry.error, recoverable: true }, a.owner);
     }
-  } finally {
-    a.abort = null;
-    a.waitingFirstToken = false;
   }
   persistOf(a); // this run, even if Stop already cleared the active slot
   broadcast('entry', entry, a.owner); // final version with full text/stats
@@ -633,21 +692,43 @@ export function startCouncil(username: string, config: CouncilConfig, images: Ne
   active = {
     owner: username,
     session,
-    abort: null,
+    turns: [],
     autoRemaining: 0,
     pauseRequested: false,
     phase: 'generating',
-    waitingFirstToken: false,
   };
   addEntry({ kind: 'user', speaker: 'User', text: config.prompt, ...(stored.length ? { images: stored } : {}) });
   launch(runCouncil);
   return session.id;
 }
 
+/*
+ * Every box answers at the same time, and each works through its own members in
+ * order. Members never read each other, so running them side by side changes
+ * when an answer arrives and nothing about what it was told. One box still
+ * holds one model at a time, so a council on a single box runs as it always did.
+ */
 async function runCouncil(): Promise<void> {
   const a = active!;
   const config = a.session.config as CouncilConfig;
-  for (let i = 0; i < config.members.length; i++) {
+  // Resolved for every member before any of them starts: an endpoint that no
+  // longer exists is better said now than after an hour of answers.
+  const boxes = config.members.map((m) => council.boxOf(endpointById(m.endpointId, a.session)));
+  const queues = council.seatsByBox(boxes, config.oneAtATime);
+  // allSettled, so one queue that throws does not end the run around the others
+  // while they are still writing.
+  const ends = await Promise.allSettled(queues.map((seats) => askInOrder(a, config, seats)));
+  const broken = ends.find((e) => e.status === 'rejected');
+  if (broken) throw broken.reason;
+  // A council can deliberately end at the answers; see skipConsolidation. The
+  // Consolidate button in the session view still runs it later on demand.
+  if (active === a && !a.pauseRequested && !config.skipConsolidation) await runConsolidation(a);
+  finishRun(a);
+}
+
+/** One box's share of a council: its seats, one after another. */
+async function askInOrder(a: Active, config: CouncilConfig, seats: number[]): Promise<void> {
+  for (const i of seats) {
     if (active !== a || a.pauseRequested) break;
     const m = config.members[i];
     const entry = await runTurn(a, {
@@ -656,33 +737,19 @@ async function runCouncil(): Promise<void> {
         council.buildMemberSystemPrompt(m, getPersonas(a.owner), getDocuments(a.owner), config.documentIds)),
       entrySeed: { kind: 'participant', speaker: m.model, model: m.model, memberIndex: i },
       keepAlive: config.unloadBetweenModels ? '0' : undefined,
+      position: (entries) => council.seatPosition(entries, i),
     });
     // Cancel means stop the council; a member ERROR does not, because skipping
     // a dead endpoint and letting the rest answer is the whole point of a
     // council. Roundtable and pipeline already stopped on cancel - this one
     // carried on through every remaining member and then consolidated, which
     // is the opposite of what pressing Cancel looks like it should do.
-    /*
-     * A member stopped for looping is moved past exactly like a skipped one.
-     * The flag is cleared on both, because a Skip pressed in the moment the
-     * loop stop fired loses to the 'looping' label and would otherwise still
-     * be pending when the next member starts.
-     */
-    if (entry.error === 'skipped' || entry.error === 'looping') {
-      // Consumed here, not in skipMember: the flag has to survive until the
-      // aborted turn has finished unwinding and labelled its entry.
-      a.skipRequested = false;
-      continue;
-    }
+    // A member stopped for looping is moved past exactly like a skipped one.
     if (entry.error === 'cancelled') {
       a.pauseRequested = true;
       break;
     }
   }
-  // A council can deliberately end at the answers; see skipConsolidation. The
-  // Consolidate button in the session view still runs it later on demand.
-  if (active === a && !a.pauseRequested && !config.skipConsolidation) await runConsolidation(a);
-  finishRun(a);
 }
 
 async function runConsolidation(a: Active, template?: string): Promise<void> {
@@ -820,11 +887,10 @@ function requireSession(username: string, sessionId: string): Active {
     owner: username,
     session,
     resumedStatus,
-    abort: null,
+    turns: [],
     autoRemaining: 0,
     pauseRequested: false,
     phase: session.mode === 'roundtable' ? 'awaiting_gate' : 'generating',
-    waitingFirstToken: false,
   };
   return active;
 }
@@ -853,11 +919,10 @@ export function startRoundtable(username: string, config: RoundtableConfig): str
   active = {
     owner: username,
     session,
-    abort: null,
+    turns: [],
     autoRemaining: 0,
     pauseRequested: false,
     phase: 'awaiting_gate',
-    waitingFirstToken: false,
   };
   persist();
   pushState();
@@ -1144,11 +1209,10 @@ export function compactMemory(
   active = {
     owner: username,
     session,
-    abort: null,
+    turns: [],
     autoRemaining: 0,
     pauseRequested: false,
     phase: 'generating',
-    waitingFirstToken: false,
   };
   addEntry({ kind: 'user', speaker: `Memory of ${persona.name} before compaction`, text: memory });
   persist();
@@ -1228,11 +1292,10 @@ export function startChat(username: string, config: ChatConfig): string {
   active = {
     owner: username,
     session,
-    abort: null,
+    turns: [],
     autoRemaining: 0,
     pauseRequested: false,
     phase: 'awaiting_gate',
-    waitingFirstToken: false,
   };
   persist();
   pushState();
@@ -1325,11 +1388,10 @@ export function startPipeline(username: string, config: PipelineConfig): string 
   active = {
     owner: username,
     session,
-    abort: null,
+    turns: [],
     autoRemaining: 0,
     pauseRequested: false,
     phase: 'generating',
-    waitingFirstToken: false,
   };
   addEntry({ kind: 'user', speaker: 'User', text: config.input });
   launch(() => runPipeline(0));
@@ -1413,11 +1475,19 @@ export function pause(username: string): void {
   pushState();
 }
 
+/** Abort every answer being written, on every box. */
+function abortAll(a: Active): void {
+  for (const t of a.turns) {
+    t.skipRequested = false; // an explicit stop overrides a pending Skip
+    t.abort.abort();
+  }
+}
+
 export function stopRun(username: string): void {
   const a = assertOwn(username);
   a.pauseRequested = true;
   a.autoRemaining = 0;
-  a.abort?.abort();
+  abortAll(a);
   a.session.status = 'stopped';
   a.phase = 'done';
   persist();
@@ -1578,7 +1648,7 @@ export function evictUser(username: string): void {
   if (!active || active.owner !== username) return;
   active.pauseRequested = true;
   active.autoRemaining = 0;
-  active.abort?.abort();
+  abortAll(active);
   active = null;
   broadcast('state', { sessionId: null, phase: 'idle' }, username);
   broadcast('busy', { busy: false });
@@ -1586,12 +1656,16 @@ export function evictUser(username: string): void {
 
 export function cancelGeneration(username: string): void {
   const a = assertOwn(username);
-  a.skipRequested = false; // an explicit Cancel overrides a pending Skip
-  a.abort?.abort();
+  // Said here rather than left to the aborted turns to say as they unwind: one
+  // stopped in the same moment for looping reads as a member to move past, and
+  // its box would start the next one after Cancel was pressed.
+  if (a.session.mode === 'council' && a.turns.some((t) => (t.memberIndex ?? -1) >= 0)) a.pauseRequested = true;
+  abortAll(a);
 }
 
 /*
- * Abandon this member, keep the council going.
+ * Abandon one member, keep the council going. `entryId` is the answer to give
+ * up on, which has to be said once more than one is being written.
  *
  * Cancel stops the whole run, which is right when you want it and expensive
  * when you do not: one model crawling at two tokens a second used to cost you
@@ -1602,9 +1676,14 @@ export function cancelGeneration(username: string): void {
  * speaker and a pipeline stage feeds the next stage, so abandoning one there
  * is not "carry on" - it is a different conversation.
  */
-export function skipMember(username: string): void {
+export function skipMember(username: string, entryId?: string): void {
   const a = assertOwn(username);
   if (a.session.mode !== 'council') throw new InputError('only a council can skip a member');
-  a.skipRequested = true;
-  a.abort?.abort();
+  if (!entryId && a.turns.length > 1) throw new InputError('several members are answering - say which one to skip');
+  // Not found means it finished while Skip was being pressed, and an answer
+  // that has arrived is not one to throw away.
+  const turn = entryId ? a.turns.find((t) => t.entryId === entryId) : a.turns[0];
+  if (!turn) return;
+  turn.skipRequested = true;
+  turn.abort.abort();
 }

@@ -104,6 +104,9 @@ function visibleDuringStream(text) {
   return visible.replace(/^\s+/, '');
 }
 
+/** What an answer still being written shows of its text so far. */
+const liveText = (text) => (App.hideThinking ? visibleDuringStream(text) : text);
+
 /**
  * Is this entry finished?
  *
@@ -160,7 +163,7 @@ function statsTitle(stats) {
 }
 
 /*
- * Tokens in the turn being written, before anyone has counted them.
+ * Tokens in an answer being written, before anyone has counted them.
  *
  * Ollama streams close to one token per frame, so the frames are the better
  * count. Against its own final eval_count, over three models writing prose and
@@ -170,35 +173,35 @@ function statsTitle(stats) {
  * character estimate instead.
  */
 const TOKEN_SIZED_FRAME = 8; // characters; English averages 4 to 5 a token
-function liveTokens() {
-  if (!App.liveChars) return 0;
-  return App.liveDeltas && App.liveChars / App.liveDeltas <= TOKEN_SIZED_FRAME
-    ? App.liveDeltas
-    : Math.ceil(App.liveChars / 4);
+function liveTokens(entryId) {
+  const { chars, deltas } = App.live.get(entryId) ?? {};
+  if (!chars) return 0;
+  return deltas && chars / deltas <= TOKEN_SIZED_FRAME ? deltas : Math.ceil(chars / 4);
 }
 
 /*
- * "~42 tok/s" for the turn being written: its average since the first token,
+ * "~42 tok/s" for an answer being written: its average since the first token,
  * the same thing the finished line reports, so the two agree to within the
  * estimate. Nothing for the first second, when one burst reads as hundreds.
  */
-function liveRate() {
-  const tokens = liveTokens();
-  const ms = App.liveStart === null ? 0 : performance.now() - App.liveStart;
+function liveRate(entryId) {
+  const tokens = liveTokens(entryId);
+  const start = App.live.get(entryId)?.start ?? null;
+  const ms = start === null ? 0 : performance.now() - start;
   if (!tokens || ms < 1000) return '';
   const rate = tokens / (ms / 1000);
   return `~${rate.toFixed(rate < 10 ? 1 : 0)} tok/s`;
 }
 
 /** "~3.4k tok · ~42 tok/s", or as much of it as is known yet. */
-function liveLine() {
-  const tokens = liveTokens();
-  return tokens ? [`~${fmtK(tokens)} tok`, liveRate()].filter(Boolean).join(' · ') : '';
+function liveLine(entryId) {
+  const tokens = liveTokens(entryId);
+  return tokens ? [`~${fmtK(tokens)} tok`, liveRate(entryId)].filter(Boolean).join(' · ') : '';
 }
 
 /** What the pill on an unfinished entry says, from the full text so far. */
 function livePillText(entryId, text) {
-  const line = entryId === App.liveEntryId ? liveLine() : '';
+  const line = liveLine(entryId);
   /*
    * Nothing has arrived: the model is still loading or reading the prompt,
    * which on a large one is minutes. "streaming" there contradicted the
@@ -1662,12 +1665,10 @@ const App = {
   selected: new Set(),  // session ids ticked while selecting
   hideThinking: localStorage.getItem('rsconclave.hideThinking') === '1',
   streamBuf: new Map(), // entryId -> full streamed text; the pill reads this when hiding
-  // The turn being written: characters so far, seeded from the server's count
-  // on every state event and grown by each token. See RunState.generatedChars.
-  liveChars: 0,
-  liveDeltas: 0,
-  liveStart: null, // performance.now() at its first token
-  liveEntryId: null,
+  // entryId -> { chars, deltas, start } for every answer being written, seeded
+  // from the server's count on every state event and grown by each token. See
+  // TurnState. `start` is performance.now() at its first token.
+  live: new Map(),
   modelInfoByEndpoint: {}, // endpointId -> { model: {contextLength, numCtx} }
   session: null, // session currently shown (active run or a loaded historical one)
   runState: { sessionId: null, phase: 'idle' },
@@ -1735,11 +1736,14 @@ const App = {
     return this.modelInfoByEndpoint[endpointId]?.[model] ?? null;
   },
 
-  upsertEntry(entry) {
+  /** `before` is the entry a new one goes ahead of; without it, the end. */
+  upsertEntry(entry, before) {
     if (!this.session) return;
-    const i = this.session.entries.findIndex((e) => e.id === entry.id);
-    if (i >= 0) this.session.entries[i] = entry;
-    else this.session.entries.push(entry);
+    const { entries } = this.session;
+    const i = entries.findIndex((e) => e.id === entry.id);
+    if (i >= 0) { entries[i] = entry; return; }
+    const at = before ? entries.findIndex((e) => e.id === before) : -1;
+    entries.splice(at < 0 ? entries.length : at, 0, entry);
   },
 
   appendToken(entryId, delta) {
@@ -2095,14 +2099,42 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /** "loading X on workshop-box…" - named only when there is more than one box to mean. */
-function loadingText(st) {
-  const host = App.config.endpoints.length > 1 ? st.currentHost : '';
-  return `loading ${st.currentSpeaker ?? 'model'} on ${host || 'remote box'}…`;
+function loadingText(turn) {
+  const host = App.config.endpoints.length > 1 ? turn?.host : '';
+  return `loading ${turn?.speaker ?? 'model'} on ${host || 'remote box'}…`;
 }
 
-function respondingText(st) {
-  const host = App.config.endpoints.length > 1 ? st.currentHost : '';
-  return `${st.currentSpeaker ?? '…'} is responding${host ? ` on ${host}` : ''}`;
+function respondingText(turn) {
+  const host = App.config.endpoints.length > 1 ? turn?.host : '';
+  return `${turn?.speaker ?? '…'} is responding${host ? ` on ${host}` : ''}`;
+}
+
+/** The answer being written, for the modes that only ever write one at a time. */
+const onlyTurn = () => App.runState.turns?.[0];
+
+/*
+ * One block of the status strip: what is happening, how full the window is,
+ * and how fast the reply is coming. Kept and refilled rather than rebuilt,
+ * because this runs on every frame while tokens arrive, and a hover's tooltip
+ * closes when the thing under the pointer is replaced.
+ */
+const statusBlocks = [];
+function statusBlock(i) {
+  if (statusBlocks[i]) return statusBlocks[i];
+  const b = {
+    phase: el('div', { class: 'status-phase' }),
+    fill: el('div', { class: 'context-meter-fill' }),
+    label: el('span', { class: 'context-meter-label' }),
+    reply: el('div', {
+      class: 'reply-meter',
+      title: 'Estimated while the reply streams, counting from its first token, so loading the model is left out. '
+        + "The server's exact count replaces it when the turn ends.",
+    }),
+  };
+  b.meter = el('div', {}, el('div', { class: 'context-meter' }, b.fill), b.label);
+  b.root = el('div', { class: 'status-turn' }, b.phase, b.meter, b.reply);
+  document.getElementById('status-turns').append(b.root);
+  return statusBlocks[i] = b;
 }
 
 function renderStatus() {
@@ -2111,30 +2143,33 @@ function renderStatus() {
   const st = App.runState;
   const busy = st.phase !== 'idle' && st.phase !== 'done';
   // Someone else's generation occupies the box; say so without saying whose.
-  if (!busy && (App.boxBusy || st.boxBusy)) {
-    strip.classList.remove('hidden');
-    document.getElementById('status-phase').textContent = 'box busy - another user is generating';
-    document.getElementById('context-meter-wrap').classList.add('hidden');
-    document.getElementById('reply-meter').classList.add('hidden');
-    return;
+  const elsewhere = !busy && (App.boxBusy || st.boxBusy);
+  strip.classList.toggle('hidden', !busy && !elsewhere);
+  if (!busy && !elsewhere) return;
+
+  // One block per box at work, and one to say what is happening when none is.
+  const turns = busy && st.phase === 'generating' ? st.turns ?? [] : [];
+  if (turns.length) {
+    turns.forEach((t, i) => fillStatusBlock(statusBlock(i), t.waitingFirstToken ? loadingText(t) : respondingText(t), t, t.entryId));
+  } else if (elsewhere) {
+    fillStatusBlock(statusBlock(0), 'box busy - another user is generating', {});
+  } else {
+    fillStatusBlock(statusBlock(0), st.phase === 'awaiting_gate' ? `waiting - next: ${st.nextSpeaker ?? '?'}` : st.phase, st);
   }
-  strip.classList.toggle('hidden', !busy);
-  if (!busy) return;
-  let text = st.phase;
-  if (st.phase === 'generating') {
-    text = st.waitingFirstToken ? loadingText(st) : respondingText(st);
-  } else if (st.phase === 'awaiting_gate') {
-    text = `waiting - next: ${st.nextSpeaker ?? '?'}`;
-  }
-  document.getElementById('status-phase').textContent = text;
+  statusBlocks.forEach((b, i) => b.root.classList.toggle('hidden', i >= Math.max(1, turns.length)));
+}
+
+/** `st` holds the context figures; `entryId` the answer being written, if there is one. */
+function fillStatusBlock(block, text, st, entryId) {
+  block.phase.textContent = text;
   // Its own line, not part of the meter's label: a server whose window is
   // unknown has no meter, and its speed is still worth watching.
-  const reply = st.phase === 'generating' ? liveLine() : '';
-  const replyEl = document.getElementById('reply-meter');
-  replyEl.textContent = reply && `reply ${reply}`;
-  replyEl.classList.toggle('hidden', !reply);
-  const wrap = document.getElementById('context-meter-wrap');
-  wrap.classList.toggle('hidden', st.contextPct === undefined);
+  const reply = liveLine(entryId);
+  // Empty rather than hidden until the first token, or "hide reasoning" would
+  // move down a line at the moment someone is reaching for it.
+  block.reply.textContent = reply ? `reply ${reply}` : '\u00a0';
+  block.reply.classList.toggle('hidden', !entryId);
+  block.meter.classList.toggle('hidden', st.contextPct === undefined);
   if (st.contextPct !== undefined) {
     /*
      * The prompt PLUS the reply so far, while it streams. The window holds
@@ -2142,14 +2177,13 @@ function renderStatus() {
      * prompt-only figure sat at 40% while a reply pushed the real total past
      * the window, which is the moment worth stopping it.
      */
-    const gen = st.phase === 'generating' ? liveTokens() : 0;
+    const gen = liveTokens(entryId);
     const used = (st.contextTokens ?? 0) + gen;
     const pct = gen && st.contextWindow ? Math.round((used / st.contextWindow) * 100) : st.contextPct;
-    const fill = document.getElementById('context-meter-fill');
+    const { fill, label } = block;
     fill.style.width = `${Math.min(100, pct)}%`;
     fill.classList.toggle('warn', pct >= 90 && pct <= 100);
     fill.classList.toggle('crit', pct > 100);
-    const label = document.getElementById('context-meter-label');
     const base = `~${fmtK(used)} of ${fmtK(st.contextWindow)} ctx (${pct}%)`;
     if (pct > 100) {
       // Only Ollama quietly drops the oldest turns and answers anyway. Another
@@ -2183,19 +2217,13 @@ function scheduleStatus() {
   });
 }
 
-/** Take the server's count for the turn being written; see RunState.generatedChars. */
+/** Take the server's count for every answer being written; see TurnState. */
 function syncLive(state) {
-  if (state.phase === 'generating') {
-    App.liveChars = state.generatedChars ?? 0;
-    App.liveDeltas = state.generatedDeltas ?? 0;
-    App.liveStart = state.generatingMs === undefined ? null : performance.now() - state.generatingMs;
-    App.liveEntryId = state.generatingEntryId ?? App.liveEntryId;
-  } else {
-    App.liveChars = 0;
-    App.liveDeltas = 0;
-    App.liveStart = null;
-    App.liveEntryId = null;
-  }
+  App.live = new Map((state.turns ?? []).map((t) => [t.entryId, {
+    chars: t.chars ?? 0,
+    deltas: t.deltas ?? 0,
+    start: t.ms === undefined ? null : performance.now() - t.ms,
+  }]));
 }
 
 /* ---------- SSE ---------- */
@@ -2247,10 +2275,10 @@ function connectSse() {
   });
 
   es.addEventListener('entry', (ev) => {
-    const entry = JSON.parse(ev.data);
+    const { before, ...entry } = JSON.parse(ev.data);
     App.streamBuf.delete(entry.id); // the entry now carries its own full text
     if (App.session && App.runState.sessionId === App.session.id) {
-      App.upsertEntry(entry);
+      App.upsertEntry(entry, before);
       currentViewRenderContent();
     }
     renderSessionList();
@@ -2260,15 +2288,11 @@ function connectSse() {
     const { entryId, delta } = JSON.parse(ev.data);
     // Server events arrive in order, so the count a state event carried
     // already includes every token sent before it; these are the ones after.
-    if (entryId !== App.liveEntryId) {
-      App.liveEntryId = entryId;
-      App.liveChars = 0;
-      App.liveDeltas = 0;
-      App.liveStart = null;
-    }
-    App.liveChars += delta.length;
-    App.liveDeltas++;
-    App.liveStart ??= performance.now();
+    let live = App.live.get(entryId);
+    if (!live) App.live.set(entryId, live = { chars: 0, deltas: 0, start: null });
+    live.chars += delta.length;
+    live.deltas++;
+    live.start ??= performance.now();
     App.appendToken(entryId, delta);
     scheduleStatus();
   });
@@ -2468,7 +2492,7 @@ async function init() {
   /*
    * The hide-reasoning toggle lives in the status strip because that is the
    * only thing on screen at the exact moment the reasoning is streaming past.
-   * Flipping it mid-stream re-renders the live bubble at once - waiting for
+   * Flipping it mid-stream re-renders every live bubble at once - waiting for
    * the next token would usually be imperceptible, but the one time it is not
    * is a model sitting silent inside a long think, which is exactly when
    * someone reaches for this.
@@ -2478,10 +2502,10 @@ async function init() {
   hideBox.addEventListener('change', () => {
     App.hideThinking = hideBox.checked;
     try { localStorage.setItem('rsconclave.hideThinking', App.hideThinking ? '1' : '0'); } catch {}
-    const live = App.session?.entries.at(-1);
-    if (App.runState.phase !== 'generating' || !live) return;
-    const node = document.querySelector(`[data-entry-body="${live.id}"]`);
-    if (node) node.textContent = App.hideThinking ? visibleDuringStream(live.text) : live.text;
+    for (const entry of App.session?.entries.filter((e) => App.live.has(e.id)) ?? []) {
+      const node = document.querySelector(`[data-entry-body="${entry.id}"]`);
+      if (node) node.textContent = liveText(entry.text);
+    }
   });
   document.getElementById('import-slot')?.replaceChildren(importSessionButton());
   initSearch();

@@ -1,5 +1,5 @@
 // Council mode: transcript assembly and consolidator prompt templating.
-import type { ChatConfig, ChatMessage, CouncilConfig, CouncilMember, Document, Persona, Session, TranscriptEntry } from './types.ts';
+import type { ChatConfig, ChatMessage, CouncilConfig, CouncilMember, Document, Endpoint, Persona, Session, TranscriptEntry } from './types.ts';
 import { InputError } from './errors.ts';
 import { incompleteNote, isFinishedTurn, stripThink } from './text.ts';
 import { withImageNote } from './images.ts';
@@ -26,6 +26,42 @@ export function buildMemberSystemPrompt(member: CouncilMember, personas: Persona
   const docs = renderDocumentsLayer(documentIds, documents);
   if (docs) layers.push(docs);
   return layers.join('\n\n');
+}
+
+/**
+ * Which computer an endpoint is on. Two ports on one machine share its card, so
+ * they count as one box. Judged by the address as it was typed: a name and an
+ * IP for the same machine look like two, which is what oneAtATime is for.
+ */
+export function boxOf(ep: Pick<Endpoint, 'baseUrl'>): string {
+  let host: string;
+  try {
+    host = new URL(ep.baseUrl).hostname;
+  } catch {
+    return ep.baseUrl;
+  }
+  return host === '127.0.0.1' || host === '[::1]' ? 'localhost' : host;
+}
+
+/** Seat numbers sorted into one queue per box, each in seat order. */
+export function seatsByBox(boxes: string[], oneAtATime?: boolean): number[][] {
+  const queues = new Map<string, number[]>();
+  boxes.forEach((box, seat) => {
+    const key = oneAtATime ? '' : box;
+    queues.set(key, [...(queues.get(key) ?? []), seat]);
+  });
+  return [...queues.values()];
+}
+
+/**
+ * Where a member's answer goes in the round being run: ahead of every later
+ * seat that has already started. Boxes start in whatever order they like, and a
+ * transcript that reads in that order is a different one on every run.
+ */
+export function seatPosition(entries: TranscriptEntry[], memberIndex: number): number {
+  const round = entries.findLastIndex((e) => e.kind === 'user') + 1;
+  const later = entries.findIndex((e, i) => i >= round && (e.memberIndex ?? -1) > memberIndex);
+  return later < 0 ? entries.length : later;
 }
 
 /** What a member's answer is called when the consolidator is not told its model. */

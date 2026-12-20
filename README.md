@@ -9,13 +9,14 @@ machine, so the same sessions, personas and history are there from your desktop 
 
 Personas, presets and multi-model orchestration are all first-class, and all free.
 
-**Scope, so nothing here surprises you.** It is built around one GPU running one model at a
-time. Accounts exist so a household or a few friends can each keep their own sessions and
-personas private, not so they can all generate at once - a second person sees "box busy" and
-queues behind the first. If you want a router spreading load across many hosts and models,
-this is deliberately not that app. It also assumes a trusted network: the authentication is
-real, but this belongs on a LAN or behind a VPN, not on the open internet
-([details](#security-and-data-retention)).
+**Scope, so nothing here surprises you.** It is built around one session running at a time,
+with one model at a time on each GPU. A council whose members sit on several boxes keeps them
+all working, but you choose which box each member runs on: if you want a router spreading load
+across many hosts and models, this is deliberately not that app. Accounts exist so a household
+or a few friends can each keep their own sessions and personas private, not so they can all
+generate at once - a second person sees "box busy" and queues behind the first. It also assumes
+a trusted network: the authentication is real, but this belongs on a LAN or behind a VPN, not
+on the open internet ([details](#security-and-data-retention)).
 
 **[Click around the live demo](https://rootswitch.github.io/rsconclave-demo/)** before
 installing anything - the real frontend answered by captured fixtures, with the roundtable
@@ -35,7 +36,7 @@ you attach a PDF.
 ## At a glance
 
 - **Chat** - a plain 1:1 conversation with one model.
-- **Council of Elders** - one prompt to a sequence of models, then a *consolidator* model
+- **Council of Elders** - one prompt to several models, then a *consolidator* model
   synthesizes their labeled answers. Add a ballot and the votes are tallied above the prose.
 - **Roundtable** - two or more seats take turns in one shared conversation, gated by you.
   A seat can be a model, or it can be you.
@@ -59,11 +60,16 @@ off the page (in Firefox, while the print dialog's Margins setting is Default).
   newlines, Regenerate re-rolls the last reply. **Summarise** runs a model over the whole
   conversation, and the summary can be saved to a persona as a **memory** it carries into
   later conversations - see [Persona memory](#persona-memory).
-- **Council of Elders** - send one prompt to a sequence of models, then a designated
+- **Council of Elders** - send one prompt to several models, then a designated
   *consolidator* model reviews all labeled responses and synthesizes a final answer.
   Re-run individual members or just the consolidation (with an edited template) at any time.
-  **Skip** abandons a member that is crawling and moves to the next one, keeping the answers
-  already collected - Cancel, which ends the whole run, used to be the only way out.
+  Members on different boxes answer at the same time, so a run takes as long as the busiest box
+  rather than all of them added up. Each box still works through its own members one at a time,
+  in order, and the consolidator waits for every answer. Put one large model on the fast card
+  and a few medium ones on the other, and neither waits for the other.
+  **Skip** abandons a member that is crawling and moves that box to its next one, keeping the
+  answers already collected - Cancel, which ends the whole run on every box, used to be the only
+  way out.
   The prompt box estimates its own size as you type, and any seat too small for it is marked -
   amber when a bigger `num_ctx` on that row would fix it, red when the prompt is past what the
   model was trained for. **Fit this prompt** raises every checked seat at once, capped at each
@@ -468,9 +474,9 @@ keeps only sha256 of session tokens, and login is rate-limited per source IP. Lo
 password? Delete `data/users.json` and `data/authsessions.json` - transcripts survive,
 accounts reset.
 
-The inference box shares one GPU, so runs stay strictly sequential across users: while one
-user's generation is in flight, others see "box busy" (never whose run, never what it says) and
-can start their own the moment it finishes.
+One run at a time, across users: while one user's generation is in flight, on any box, others
+see "box busy" (never whose run, never what it says) and can start their own the moment it
+finishes.
 
 ### Getting the code to a box without a git remote
 
@@ -769,8 +775,11 @@ exercise all four modes.
 
 ## Notes
 
-- Strictly one generation at a time by design (the inference box cannot run 30B models in
-  parallel).
+- One generation at a time on each box, by design: a card that fits one 30B model does not fit
+  two. Only a council uses more than one box at once. Which box an endpoint is on is judged by
+  its address, so two ports on one machine take turns. A name and an IP for the same machine
+  look like two, and would hand it two models at once - use the same one for both endpoints, or
+  untick **run both boxes at the same time** in the council's setup.
 - "Unload each model after its turn" in council setup, and the equivalent roundtable toggle,
   send `keep_alive: 0` so the box frees VRAM between speakers; otherwise the endpoint's
   default keep_alive applies. Worth turning on when a model only just fits, since a
@@ -780,7 +789,7 @@ exercise all four modes.
   own 60-minute budget, counted from sending the request - the 120s idle timer only starts once
   bytes are actually arriving. Reading the prompt is most of that wait on a model that spills
   into system RAM: at 45-170 tokens a second, a 66K-token document takes 7 to 25 minutes before
-  the first token. The cap exists because the box runs one generation at a time, so an endpoint
+  the first token. The cap exists because a box runs one generation at a time, so an endpoint
   that never answers would otherwise hold that slot until someone pressed Cancel.
 
 ## License
