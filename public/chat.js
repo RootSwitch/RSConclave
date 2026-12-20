@@ -31,7 +31,7 @@ const Chat = {
       el('div', { class: 'row', style: 'margin-bottom: 8px' },
         el('span', { class: 'badge' }, ...hostedModel(hostName(session.config.endpointId), session.config.model)),
         exportControls(session),
-        el('a', { href: `/api/sessions/${session.id}`, target: '_blank' }, el('button', {}, 'View JSON')),
+        el('a', { href: `/api/sessions/${session.id}?images=1`, target: '_blank' }, el('button', {}, 'View JSON')),
         cloneButton(session),
         !App.isActiveSession() ? resumeButton(session.id) : null,
         el('span', { class: 'grow' }),
@@ -163,6 +163,9 @@ const Chat = {
     const docState = { ids: [] };
     const sizeEl = el('span', { class: 'prompt-size' });
     const fitEl = el('span', { class: 'fit-tag' });
+    const sightEl = el('span', { class: 'fit-tag over' });
+    const attached = newAttachments();
+    const attach = imageAttach(attached, { textarea: message, onChange: () => this.refreshSetupFit() });
     /*
      * A saved chat setup: model, persona and settings under a name. The other
      * three modes have had presets all along and chat did not, which stopped
@@ -176,7 +179,7 @@ const Chat = {
     // the control that does it - the same mark the sidebar uses on the
     // sessions that result.
     const personaNoteEl = el('span', { class: 'muted' });
-    this.setup = { endpoint, model, persona, system, message, temp, ctx, maxOut, reasoning, errEl, sizeEl, fitEl, presetSel, personaNoteEl, docState };
+    this.setup = { endpoint, model, persona, system, message, temp, ctx, maxOut, reasoning, errEl, sizeEl, fitEl, sightEl, presetSel, personaNoteEl, docState, attached };
 
     for (const ep of liveEndpoints()) endpoint.append(el('option', { value: ep.id }, ep.name));
     syncCtx(); // options exist now, so the kind is finally knowable
@@ -275,7 +278,8 @@ const Chat = {
       ),
       el('label', {}, 'Message'),
       message,
-      el('div', { class: 'row' }, sizeEl, fitEl),
+      attach.strip,
+      el('div', { class: 'row' }, attach.button, sizeEl, fitEl, sightEl),
       el('div', { class: 'row' },
         el('button', { class: 'primary', onclick: () => this.start() }, 'Start Chat'),
         errEl,
@@ -300,11 +304,16 @@ const Chat = {
     s.personaNoteEl.textContent = remembers
       ? `◈ remembers ${remembers} ${remembers === 1 ? 'conversation' : 'conversations'} - this chat can add to that`
       : '';
-    const needed = estimateTokens(s.message.value) + estimateTokens(s.system.value) + documentTokens(s.docState.ids);
+    const images = s.attached.images;
+    const needed = estimateTokens(s.message.value) + estimateTokens(s.system.value) + documentTokens(s.docState.ids)
+      + imagesTokens(images);
     s.sizeEl.textContent = needed ? `about ${fmtK(needed)} tokens` : '';
     s.sizeEl.title = needed
-      ? 'Message plus system prompt, roughly, at four characters per token. A persona with memories adds more that this form cannot see.'
+      ? 'Message plus system prompt, roughly, at four characters per token, and any images. A persona with memories adds more that this form cannot see.'
       : '';
+    const blind = images.length > 0 && modelCanSee(s.endpoint.value, s.model.value) === false;
+    s.sightEl.textContent = blind ? 'cannot see images' : '';
+    s.sightEl.title = blind ? 'This model reads text only. Pick one whose details list "vision" among its capabilities.' : '';
     renderFitTag(s.fitEl, fitVerdict(needed, App.modelInfo(s.endpoint.value, s.model.value), s.ctx.value));
   },
 
@@ -315,7 +324,7 @@ const Chat = {
    * reads it off the transcript. Cloning a chat used to drop it silently and
    * leave you retyping the thing you were trying to vary.
    */
-  async applyConfig(config, firstMessage) {
+  async applyConfig(config, firstMessage, images = []) {
     const s = this.setup;
     if (config.endpointId && [...s.endpoint.options].some((o) => o.value === config.endpointId)) {
       s.endpoint.value = config.endpointId;
@@ -336,6 +345,7 @@ const Chat = {
     s.docState.ids = (config.documentIds ?? []).filter((id) => App.documents.some((d) => d.id === id));
     s.docState.sync?.();
     if (firstMessage) s.message.value = firstMessage;
+    restoreImages(s.attached, images);
     this.refreshSetupFit();
   },
 
@@ -348,7 +358,17 @@ const Chat = {
     s.errEl.textContent = '';
     if (!s.model.value) { s.errEl.textContent = 'Pick a model.'; return; }
     const firstMessage = s.message.value.trim();
+    let images = [];
+    let openedId = null;
     try {
+      images = await takeImages(s.attached);
+      if (images.length) {
+        // Each would otherwise open a chat and then fail to send into it.
+        if (!firstMessage) throw new Error('Say something about the image first. A model needs to know what you want from it.');
+        if (modelCanSee(s.endpoint.value, s.model.value) === false) {
+          throw new Error('This model cannot see images. Pick one that can, or remove the image.');
+        }
+      }
       const started = await withBoxFree(() => Api.chatStart({
         endpointId: s.endpoint.value,
         // A profile resolves to its real model and its saved params here, so
@@ -360,16 +380,29 @@ const Chat = {
         // Recorded so the summarise fold can offer the same summariser again.
         presetId: s.presetSel.value || undefined,
       }));
-      if (!started) return; // box was busy and you chose to leave it running
+      if (!started) { // box was busy and you chose to leave it running
+        restoreImages(s.attached, images);
+        return;
+      }
       const { sessionId } = started;
       await openSession(sessionId);
+      openedId = sessionId;
       // Starting IS sending: the transcript opens with the reply already
       // streaming. An empty message still just opens the compose view.
-      if (firstMessage) await Api.chatSend(firstMessage);
+      if (firstMessage) await Api.chatSend(firstMessage, images);
     } catch (err) {
-      // After openSession the setup form is unmounted; fall back to alert.
-      if (document.contains(s.errEl)) s.errEl.textContent = err.message;
-      else alert(err.message);
+      if (!openedId) {
+        restoreImages(s.attached, images);
+        s.errEl.textContent = err.message;
+        return;
+      }
+      // The chat is open and the setup form is gone, so the message waits in
+      // the chat's own box instead of being lost with the form.
+      const draftKey = `chat-compose:${openedId}`;
+      drafts.set(draftKey, firstMessage);
+      restoreImages(attachmentsFor(draftKey), images);
+      this.updateState();
+      alert(err.message);
     }
   },
 
@@ -442,6 +475,7 @@ const Chat = {
             complete ? null : livePill(e),
             unfinished ? el('span', { class: 'sev warn', title: unfinished.title }, unfinished.label) : null),
           textEl,
+          entryImages(session.id, e),
           e.kind === 'error' ? el('div', { class: 'error-text' }, e.error ?? 'error') : null,
           footer.length ? el('div', { class: 'stats row' }, ...footer) : null,
         );
@@ -498,20 +532,30 @@ const Chat = {
     const draftKey = `chat-compose:${session.id}`;
     const box = keepDraft(draftKey,
       el('textarea', { rows: 3, class: 'grow', placeholder: 'Message… (Enter to send, Shift+Enter for a newline)' }));
-    const send = async () => {
+    const attached = attachmentsFor(draftKey);
+    const send = () => once('chat-send', async () => {
       const text = box.value.trim();
-      if (!text) return;
+      if (!text) {
+        if (attached.images.length || attached.pending) {
+          attached.error = 'Say something about the image first. A model needs to know what you want from it.';
+          attached.render();
+        }
+        return;
+      }
+      let images;
+      try { images = await takeImages(attached); } catch { return; } // it says why beside the image
       box.value = '';
       clearDraft(draftKey); // only once the text has actually gone somewhere
       try {
-        await once('chat-send', () => Api.chatSend(text));
+        await Api.chatSend(text, images);
       } catch (err) {
         // Put it back rather than losing it to a failed send.
         box.value = text;
         drafts.set(draftKey, text);
+        restoreImages(attached, images);
         alert(err.message);
       }
-    };
+    });
     onEnterSend(box, send);
 
     /*
@@ -523,14 +567,14 @@ const Chat = {
      */
     const draftSizeEl = el('span', { class: 'prompt-size' });
     const syncDraft = () => {
-      const p = chatTurnProjection(session, box.value);
-      const draft = estimateTokens(box.value);
+      const p = chatTurnProjection(session, box.value, attached.images);
+      const draft = estimateTokens(box.value) + imagesTokens(attached.images);
       if (!p) {
         // No measured turn to build on. The draft's own size is still worth
         // saying once it is big enough to be a surprise.
         draftSizeEl.className = 'prompt-size';
         draftSizeEl.textContent = draft >= 500 ? `this message: about ${fmtK(draft)} tokens` : '';
-        draftSizeEl.title = draft >= 500 ? 'Rough estimate at four characters per token.' : '';
+        draftSizeEl.title = draft >= 500 ? 'Rough estimate at four characters per token, plus any images.' : '';
         return;
       }
       const notable = draft >= 500 || p.pct >= 90;
@@ -546,7 +590,14 @@ const Chat = {
         : '';
     };
     box.addEventListener('input', syncDraft);
-    syncDraft();
+    // The model is settled by now, so a picture it cannot see is turned away
+    // as it arrives rather than when the message is sent.
+    const attach = imageAttach(attached, {
+      textarea: box,
+      refuse: () => (modelCanSee(session.config.endpointId, session.config.model) === false
+        ? `${session.config.model} cannot see images. Start a new chat with a model that can.` : null),
+      onChange: syncDraft, // and once now, as the control draws itself
+    });
 
     const hasReply = session.entries.some((e) => e.kind !== 'user');
     // A turn that failed before its reply entry existed leaves the transcript
@@ -558,8 +609,10 @@ const Chat = {
     const lastIsSummary = session.entries.at(-1)?.kind === 'consolidation';
     this.composeBar.append(
       el('div', { class: 'row' }, box),
+      attach.strip,
       el('div', { class: 'row' },
         el('button', { class: 'primary', onclick: send }, 'Send ▸'),
+        attach.button,
         draftSizeEl,
         unanswered
           ? el('button', {

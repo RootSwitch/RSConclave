@@ -1,5 +1,6 @@
 // Text utilities shared by modes.
 import type { TranscriptEntry } from './types.ts';
+import { withImageNote } from './images.ts';
 
 /**
  * Remove <think>…</think> reasoning blocks (deepseek-r1 style) so they don't
@@ -86,7 +87,7 @@ export function renderSourceText(entries: TranscriptEntry[]): string {
   for (const e of entries) {
     if (e.kind !== 'user' && e.kind !== 'narrator') continue;
     const body = e.text.trim();
-    if (body) lines.push(body);
+    if (body) lines.push(withImageNote(body, e.images));
   }
   return lines.join('\n\n');
 }
@@ -100,7 +101,7 @@ export function renderTranscriptText(entries: TranscriptEntry[]): string {
     if (!body) continue;
     // Labelled format, so a cancelled partial rides along marked rather than
     // being dropped - a judge asked to summarise what was said should see it.
-    lines.push(`[${e.speaker}${incompleteNote(e)}]: ${body}`);
+    lines.push(`[${e.speaker}${incompleteNote(e)}]: ${withImageNote(body, e.images)}`);
   }
   return lines.join('\n\n');
 }

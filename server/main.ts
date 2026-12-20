@@ -5,7 +5,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { BIG_BODY, dispatch, readJsonBody, route, sendJson, HttpError, SMALL_BODY } from './router.ts';
+import { BIG_BODY, dispatch, readJsonBody, readMessageBody, route, sendJson, HttpError, SESSION_BODY, SMALL_BODY } from './router.ts';
 import { serveStatic } from './static.ts';
 import { handleSse, onConnectSnapshot } from './sse.ts';
 import { clearModelInfoCache, discoverModels, getModelInfo } from './providers.ts';
@@ -15,10 +15,11 @@ import * as engine from './engine.ts';
 import * as rt from './roundtable.ts';
 import * as chat from './chat.ts';
 import * as auth from './auth.ts';
-import { councilToFiles, sessionToMarkdown } from './exportMd.ts';
+import { councilImages, councilToFiles, sessionToMarkdown } from './exportMd.ts';
 import { makeZip } from './zip.ts';
 import { searchSessions } from './search.ts';
-import type { AppConfig, Document, Endpoint, Persona, Presets, Session } from './types.ts';
+import { parseImage, parseImages } from './images.ts';
+import type { AppConfig, ChatConfig, CouncilConfig, Document, Endpoint, ImageRef, Persona, Presets, Session } from './types.ts';
 import {
   DEFAULT_COMPACT_TEMPLATE,
   DEFAULT_CONSOLIDATOR_TEMPLATE,
@@ -570,12 +571,42 @@ route('GET', '/api/sessions', (req, res) => {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   sendJson(res, 200, sessions);
 });
-route('GET', '/api/sessions/:id', (req, res, params) => {
+route('GET', '/api/sessions/:id', (req, res, params, query) => {
   const me = userOf(req);
   const activeSession = engine.getActiveSession(me);
   const s = activeSession?.id === params.id ? activeSession : store.loadSession<Session>(me, params.id);
   if (!s) throw new HttpError(404, 'session not found');
-  sendJson(res, 200, s);
+  /*
+   * ?images=1 is the copy that can leave: what View JSON shows and Import
+   * reads. A session's images are separate files, so without them the JSON is
+   * a conversation about pictures the other end does not have. Last in the
+   * object, so the part a person reads is not below megabytes of base64.
+   */
+  const images: Record<string, string> = {};
+  if (query.get('images') === '1') {
+    for (const ref of s.entries.flatMap((e) => e.images ?? [])) {
+      const stored = store.loadImage(me, s.id, ref.id);
+      if (stored) images[ref.id] = stored.data.toString('base64');
+    }
+  }
+  sendJson(res, 200, Object.keys(images).length ? { ...s, images } : s);
+});
+/*
+ * One attached image. Served only to its owner: the path is built from the
+ * signed-in user, so another account's ids lead nowhere.
+ *
+ * no-store because a browser's cache is a copy this app cannot delete. With it,
+ * deleting the session is the end of the image on this machine too.
+ */
+route('GET', '/api/sessions/:id/images/:image', (req, res, params) => {
+  const stored = store.loadImage(userOf(req), params.id, params.image);
+  if (!stored) throw new HttpError(404, 'that image is no longer stored');
+  res.writeHead(200, {
+    'content-type': stored.type,
+    'content-length': String(stored.data.length),
+    'cache-control': 'no-store',
+  });
+  res.end(stored.data);
 });
 /*
  * Delete many at once. Testing an app like this produces dozens of throwaway
@@ -646,12 +677,12 @@ route('GET', '/api/sessions/:id/export.zip', (req, res, params, query) => {
   const s = store.loadSession<Session>(me, params.id);
   if (!s) throw new HttpError(404, 'session not found');
   if (s.mode !== 'council') throw new HttpError(400, 'per-answer export is a council thing');
-  const files = councilToFiles(s, {
-    reasoning: query.get('reasoning') !== '0',
-    prompt: query.get('prompt') !== '0',
-  });
+  const prompt = query.get('prompt') !== '0';
+  // Part of what was asked, so they go with the prompt and are left out with it.
+  const images = prompt ? councilImages(s, (ref) => store.loadImage(me, s.id, ref.id)?.data) : undefined;
+  const files = councilToFiles(s, { reasoning: query.get('reasoning') !== '0', prompt, images });
   if (!files.length) throw new HttpError(400, 'this council has no answers yet');
-  const zip = makeZip(files);
+  const zip = makeZip([...files, ...(images?.values() ?? [])]);
   res.writeHead(200, {
     'content-type': 'application/zip',
     'content-disposition': `attachment; filename="${s.id}-answers.zip"`,
@@ -683,8 +714,8 @@ route('POST', '/api/sessions/:id/fork-chat', async (req, res, params) => {
  */
 route('POST', '/api/sessions/import', async (req, res) => {
   const me = userOf(req);
-  // The one route whose payload is legitimately a large document.
-  const raw = await readJsonBody(req, BIG_BODY);
+  // The one route whose payload is a whole session, images included.
+  const raw = await readJsonBody(req, SESSION_BODY);
   const modes = ['council', 'roundtable', 'pipeline', 'chat'];
   if (!raw || typeof raw !== 'object') throw new HttpError(400, 'expected a session object');
   if (!modes.includes(raw.mode)) throw new HttpError(400, 'unrecognised session mode');
@@ -694,32 +725,67 @@ route('POST', '/api/sessions/import', async (req, res) => {
 
   const kinds = ['user', 'participant', 'narrator', 'consolidation', 'error'];
   const now = new Date().toISOString();
-  const session: Session = {
-    id: store.newId(),
-    mode: raw.mode,
-    title: (String(raw.title ?? '').trim() || 'Imported session').slice(0, 200),
-    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
-    updatedAt: now,
-    config: raw.config,
-    status: 'paused',
-    tags: Array.isArray(raw.tags)
-      ? raw.tags.slice(0, 12).map((t: unknown) => String(t).trim().slice(0, 24)).filter(Boolean)
-      : undefined,
-    entries: raw.entries.map((e: any) => ({
-      id: store.newId(),
-      ts: typeof e?.ts === 'string' ? e.ts : now,
-      kind: kinds.includes(e?.kind) ? e.kind : 'participant',
-      speaker: String(e?.speaker ?? 'unknown').slice(0, 120),
-      participantId: e?.participantId ? String(e.participantId).slice(0, 120) : undefined,
-      model: e?.model ? String(e.model).slice(0, 200) : undefined,
-      host: e?.host ? String(e.host).slice(0, 120) : undefined,
-      memberIndex: Number.isInteger(e?.memberIndex) ? e.memberIndex : undefined,
-      namesHidden: e?.namesHidden === true ? true : undefined,
-      text: String(e?.text ?? ''),
-      error: e?.error ? String(e.error).slice(0, 500) : undefined,
-    })),
+  const id = store.newId();
+  /*
+   * An image is stored as its bytes say it is, never as the file describes it.
+   * One whose bytes did not come along keeps its name and size, with nothing
+   * behind them: the transcript then shows that a picture was there, which a
+   * question about "this" needs. Anything that is not an image is dropped.
+   */
+  const importImages = (list: unknown): ImageRef[] | undefined => {
+    if (!Array.isArray(list)) return undefined;
+    const refs: ImageRef[] = [];
+    for (const ref of list.slice(0, 64)) {
+      const data = raw.images?.[String(ref?.id)];
+      if (typeof data === 'string') {
+        refs.push(...store.saveImages(me, id, [parseImage(ref?.name, data)]));
+      } else {
+        const side = (n: unknown) => (Number.isInteger(n) && (n as number) > 0 ? Math.min(n as number, 100_000) : 1);
+        refs.push({
+          id: store.newId(),
+          type: ref?.type === 'image/jpeg' ? 'image/jpeg' : 'image/png',
+          name: String(ref?.name ?? 'image').slice(0, 120),
+          width: side(ref?.width),
+          height: side(ref?.height),
+          bytes: 0,
+        });
+      }
+    }
+    return refs.length ? refs : undefined;
   };
-  store.saveSession(me, session);
+  let session: Session;
+  try {
+    session = {
+      id,
+      mode: raw.mode,
+      title: (String(raw.title ?? '').trim() || 'Imported session').slice(0, 200),
+      createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
+      updatedAt: now,
+      config: raw.config,
+      status: 'paused',
+      tags: Array.isArray(raw.tags)
+        ? raw.tags.slice(0, 12).map((t: unknown) => String(t).trim().slice(0, 24)).filter(Boolean)
+        : undefined,
+      entries: raw.entries.map((e: any) => ({
+        id: store.newId(),
+        ts: typeof e?.ts === 'string' ? e.ts : now,
+        kind: kinds.includes(e?.kind) ? e.kind : 'participant',
+        speaker: String(e?.speaker ?? 'unknown').slice(0, 120),
+        participantId: e?.participantId ? String(e.participantId).slice(0, 120) : undefined,
+        model: e?.model ? String(e.model).slice(0, 200) : undefined,
+        host: e?.host ? String(e.host).slice(0, 120) : undefined,
+        memberIndex: Number.isInteger(e?.memberIndex) ? e.memberIndex : undefined,
+        namesHidden: e?.namesHidden === true ? true : undefined,
+        text: String(e?.text ?? ''),
+        images: e?.kind === 'user' ? importImages(e?.images) : undefined,
+        error: e?.error ? String(e.error).slice(0, 500) : undefined,
+      })),
+    };
+    store.saveSession(me, session);
+  } catch (err) {
+    store.deleteSession(me, id); // the images stored before the one that was refused
+    throw err;
+  }
   sendJson(res, 200, { sessionId: session.id, title: session.title, entries: session.entries.length });
 });
 
@@ -780,8 +846,13 @@ function requireIndex(value: unknown, label: string): number {
 
 // --- council ---
 route('POST', '/api/council/start', async (req, res) => {
-  const config = await readJsonBody(req);
-  sendJson(res, 200, { sessionId: engine.startCouncil(userOf(req), config) });
+  const me = userOf(req);
+  const { body, images: raw } = await readMessageBody(req);
+  const config = body as CouncilConfig;
+  const images = parseImages(raw);
+  // A config with no members is startCouncil's to refuse, in its own words.
+  if (images.length && Array.isArray(config.members)) await engine.requireCouncilSight(config.members);
+  sendJson(res, 200, { sessionId: engine.startCouncil(me, config, images) });
 });
 route('POST', '/api/council/rerun-member', async (req, res) => {
   const { sessionId, memberIndex } = await readJsonBody(req);
@@ -796,8 +867,15 @@ route('POST', '/api/council/consolidate', async (req, res) => {
   sendJson(res, 200, { ok: true });
 });
 route('POST', '/api/council/followup', async (req, res) => {
-  const { sessionId, prompt } = await readJsonBody(req);
-  engine.councilFollowup(userOf(req), sessionId, requireText(prompt, 'follow-up prompt'));
+  const me = userOf(req);
+  const { body, images: raw } = await readMessageBody(req);
+  const prompt = requireText(body.prompt, 'follow-up prompt');
+  const images = parseImages(raw);
+  if (images.length) {
+    const s = store.loadSession<Session>(me, String(body.sessionId));
+    if (s?.mode === 'council') await engine.requireCouncilSight((s.config as CouncilConfig).members, s);
+  }
+  engine.councilFollowup(me, body.sessionId, prompt, images);
   sendJson(res, 200, { ok: true });
 });
 
@@ -874,8 +952,16 @@ route('POST', '/api/chat/start', async (req, res) => {
   sendJson(res, 200, { sessionId: engine.startChat(userOf(req), config) });
 });
 route('POST', '/api/chat/send', async (req, res) => {
-  const { text } = await readJsonBody(req);
-  engine.chatSend(userOf(req), requireText(text, 'message'));
+  const me = userOf(req);
+  const { body, images: raw } = await readMessageBody(req);
+  const text = requireText(body.text, 'message');
+  const images = parseImages(raw);
+  const live = engine.getActiveSession(me);
+  if (images.length && live?.mode === 'chat') {
+    await engine.requireSight([live.config as ChatConfig], (blind) =>
+      `${blind[0]} cannot see images. Remove the image, or start a new chat with a model that can.`, live);
+  }
+  engine.chatSend(me, text, images);
   sendJson(res, 200, { ok: true });
 });
 route('POST', '/api/chat/continue', (req, res) => {

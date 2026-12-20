@@ -81,11 +81,12 @@ const Api = {
       body: JSON.stringify({ tags }),
     }),
 
-  councilStart: (config) => Api._post('/api/council/start', config),
+  councilStart: (config, images) => Api._post('/api/council/start', { ...config, images: imagePayload(images) }),
   councilRerunMember: (sessionId, memberIndex) => Api._post('/api/council/rerun-member', { sessionId, memberIndex }),
   councilConsolidate: (sessionId, template, endpointId, model, params, hideModelNames) =>
     Api._post('/api/council/consolidate', { sessionId, template, endpointId, model, params, hideModelNames }),
-  councilFollowup: (sessionId, prompt) => Api._post('/api/council/followup', { sessionId, prompt }),
+  councilFollowup: (sessionId, prompt, images) =>
+    Api._post('/api/council/followup', { sessionId, prompt, images: imagePayload(images) }),
 
   rtStart: (config) => Api._post('/api/roundtable/start', config),
   rtSystemPrompts: (config) => Api._post('/api/roundtable/system-prompts', config),
@@ -102,7 +103,7 @@ const Api = {
   stopRun: () => Api._post('/api/run/stop'),
 
   chatStart: (config) => Api._post('/api/chat/start', config),
-  chatSend: (text) => Api._post('/api/chat/send', { text }),
+  chatSend: (text, images) => Api._post('/api/chat/send', { text, images: imagePayload(images) }),
   chatRegenerate: () => Api._post('/api/chat/regenerate'),
   chatContinue: () => Api._post('/api/chat/continue'),
   chatSummarize: (sessionId, endpointId, model, template, params) =>

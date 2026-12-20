@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+**You can show a model a picture.** Chats and councils were text only, although
+many local models can see. Both now have **Attach image**, and take a paste into
+the box or a file dropped anywhere on the page, up to eight a message. In a
+council every member is shown the same images; the consolidator is told there
+were some and reads only the answers. Roundtables and pipelines are still text
+only.
+
+The browser redraws each image before it leaves the page, at most 4 million
+pixels, which also drops what a phone writes into a photo: where it was taken,
+when, and on what. Nothing is stored until you send. After that the files sit
+beside the session, forks and clones get their own copies, and deleting the
+session deletes them. A file's name is never sent to a model.
+
+A text-only model fails the whole request when it is handed an image, so those
+seats are marked as soon as one is attached, and a run that includes one is
+refused by name with your message still in the box. The size estimates and the
+context meter count images, at the highest rate of the three models measured.
+The per-answer zip includes them, and View JSON carries them so that an import
+brings them back.
+
+**A first message that fails to send is no longer lost.** Starting a chat opens
+it and then sends, so a message refused at that second step was gone with the
+setup form. It is now waiting in the new chat's own box.
+
 **A reply's speed shows while it is being written.** Tokens per second only
 appeared once a turn had finished, so a model crawling in system RAM looked
 like any other until it was done, and a turn you stopped never showed a speed

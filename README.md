@@ -39,6 +39,9 @@ stripping and the frontend is vanilla HTML/JS/CSS - nothing to compile, nothing 
   A seat can be a model, or it can be you.
 - **Pipeline** - chain stages, each stage's template receiving the previous stage's output.
 
+In a chat or a council you can attach **images** for models that can see them - paste, drop, or
+pick. See [Images](#images).
+
 What carries across all four: **personas** are written once and layered onto any seat, models
 are **discovered from the endpoint** rather than typed, any session **forks** from any message,
 and every transcript **exports** as markdown, with or without the models' reasoning and the
@@ -110,7 +113,7 @@ You do not need an inference box to decide whether you want this. A fake Ollama 
 repo, so you can clone it and click through all four modes on a laptop.
 
 ```bash
-npm run mock     # fake Ollama on 127.0.0.1:11435, three models, streams at ~30 tok/s
+npm run mock     # fake Ollama on 127.0.0.1:11435, six models, streams at ~30 tok/s
 ```
 
 Then in a second terminal:
@@ -120,12 +123,13 @@ npm start        # http://127.0.0.1:7777
 ```
 
 Open it, create an account on the setup page, then **Settings** and add an endpoint with base
-URL `http://127.0.0.1:11435` and kind `ollama`. Press **Test** and three models appear. Build a
+URL `http://127.0.0.1:11435` and kind `ollama`. Press **Test** and six models appear. Build a
 roundtable or a council from them.
 
 The fake models are deliberately awkward in useful ways: one advertises a 2048-token window so
 the context meter turns red on you, and one streams a separate reasoning field so you can watch
-the `<think>` folding work. Cancel mid-stream is honoured too.
+the `<think>` folding work. Two accept images and answer with what reached them; the rest refuse
+one, as a text-only model does. Cancel mid-stream is honoured too.
 
 ## Screens
 
@@ -339,6 +343,36 @@ bench of local models that finished on their own, it touches none of them; one d
 Only the reasoning is watched, never the answer. An answer can be legitimately repetitive - two
 hundred interface stanzas compress better than any loop - and a reply looping in its answer is on
 screen where Stop can reach it.
+
+## Images
+
+In Chat and Council, **Attach image**, paste into the box, or drop a file anywhere on the page.
+Up to eight go with one message. In a council, every member is shown the same ones; the
+consolidator is not, since its job is to weigh the answers, but it is told there were some.
+Roundtable and Pipeline take text only for now.
+
+**The model has to be able to see.** On Ollama that is a property of the model as installed: its
+details in the picker list `vision` among the capabilities. Many models that can see are published
+with the part that does the seeing as a separate `mmproj` file, and one pulled without it is text
+only. Ollama refuses the whole request when a text-only model is given an image, so those seats
+are marked before you run anything, and the server will not start a run with one in it. A server
+that does not say what its models can do is left to answer for itself.
+
+**What is sent.** Your browser redraws each image before it leaves the page: at most 4 million
+pixels, as a PNG, or as a JPEG for a photo. Vision models shrink what they get to around 2 million
+anyway. Redrawing also drops everything that is not the picture, which in a phone photo includes
+where and when it was taken. The file's name is shown to you and kept in exports, and is never
+sent to a model.
+
+**What it costs.** An image stays in the conversation, so it is sent again on every later turn.
+Models charge differently for one: a 1280 x 800 screenshot was 275 tokens on Gemma 4 12B, 643 on
+Inkling 2, and 1,002 on Qwen4. The size estimates use the highest of those rules, so they read
+high for most models.
+
+**Where it is kept.** Nothing is stored until you send. After that the files sit beside the
+session on your server, a fork or a clone gets its own copies, and deleting the session deletes
+them. The per-answer zip includes them, **View JSON** carries them, and an import brings them
+back. A markdown export only names them.
 
 ## Run and host
 
@@ -622,14 +656,16 @@ Everything persists as JSON under `data/`:
 - `users/<name>/personas.json`, `users/<name>/presets.json`
 - `users/<name>/sessions/<id>.json` - one file per session, written after every completed
   turn (atomic writes, so a server restart loses nothing)
+- `users/<name>/images/<session id>/` - the images attached in that session, one file each
 
 Sessions export as markdown from the UI (`/api/sessions/<id>/export.md`).
 
 ## Security and data retention
 
 **Where your prompts live.** On disk, as plaintext JSON under `data/` - nowhere else. Session
-files hold every prompt and response verbatim, written after each completed turn. Deleting a
-session in the UI deletes that file.
+files hold every prompt and response verbatim, written after each completed turn. Images you
+attach are ordinary PNG and JPEG files beside them. Deleting a session in the UI deletes that file
+and its images, and the app tells your browser not to cache them.
 
 **localStorage holds four display choices and nothing else:** `rsconclave.theme`, the name of
 your chosen palette; `rsconclave.hideThinking`, whether reasoning is folded away;

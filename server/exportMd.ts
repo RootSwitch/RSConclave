@@ -1,6 +1,6 @@
 // Session → readable markdown.
-import { safeName } from './zip.ts';
-import type { ChatConfig, CouncilConfig, Persona, PipelineConfig, RoundtableConfig, Session } from './types.ts';
+import { safeName, type ZipFile } from './zip.ts';
+import type { ChatConfig, CouncilConfig, ImageRef, Persona, PipelineConfig, RoundtableConfig, Session } from './types.ts';
 import { tallyBallot, tallyToMarkdown } from './vote.ts';
 import { buildSystemPrompt } from './chat.ts';
 import { hiddenName, responseName } from './council.ts';
@@ -53,6 +53,16 @@ export interface ExportOptions {
    * paragraphs at the top of every file, read once already.
    */
   prompt?: boolean;
+}
+
+/**
+ * One line per image under the turn it was attached to. A single markdown file
+ * has nowhere to put a picture, so it says so, rather than leave the reader to
+ * wonder what everyone is describing.
+ */
+function imageLines(images: ImageRef[] | undefined, where: (ref: ImageRef) => string): string[] {
+  return (images ?? []).map((ref) =>
+    `- Image attached: \`${ref.name.replaceAll('`', "'")}\`, ${ref.width} x ${ref.height} (${where(ref)})`);
 }
 
 export function sessionToMarkdown(
@@ -164,6 +174,7 @@ export function sessionToMarkdown(
     }
     lines.push(balanceFences(body));
     lines.push('');
+    if (e.images?.length) lines.push(...imageLines(e.images, () => 'not in this file'), '');
   }
   return lines.join('\n');
 }
@@ -181,11 +192,15 @@ export function sessionToMarkdown(
  * Every file repeats the prompt. They are going to be read apart from each
  * other, and an answer without its question is a document nobody can check -
  * unless the reader asks for it to be left out (`prompt: false`).
+ *
+ * `images` are the files councilImages made, so that each answer can point at
+ * the ones that belong to its question.
  */
 export function councilToFiles(
-  session: Session, opts: ExportOptions = {},
+  session: Session, opts: ExportOptions & { images?: Map<string, ZipFile> } = {},
 ): Array<{ name: string; text: string }> {
-  const prompt = session.entries.find((e) => e.kind === 'user')?.text?.trim() ?? '';
+  const asked = session.entries.find((e) => e.kind === 'user');
+  const prompt = asked?.text?.trim() ?? '';
   const answers = session.entries.filter((e) => e.kind === 'participant' || e.kind === 'consolidation');
   const seen = new Map<string, number>();
 
@@ -219,6 +234,9 @@ export function councilToFiles(
       lines.push('');
       lines.push(prompt);
       lines.push('');
+      if (asked?.images?.length) {
+        lines.push(...imageLines(asked.images, (ref) => opts.images?.get(ref.id)?.name ?? 'not in this archive'), '');
+      }
       lines.push('---');
       lines.push('');
     }
@@ -273,4 +291,23 @@ export function councilToFiles(
       text: lines.join('\n'),
     };
   });
+}
+
+/**
+ * Every image a council was asked about, as files for the same archive, keyed
+ * by image id. Follow-up rounds' included, though the answer files quote only
+ * the opening prompt: the archive is what you keep once the session is deleted.
+ */
+export function councilImages(session: Session, load: (ref: ImageRef) => Buffer | undefined): Map<string, ZipFile> {
+  const files = new Map<string, ZipFile>();
+  for (const ref of session.entries.flatMap((e) => e.images ?? [])) {
+    const data = load(ref);
+    if (!data) continue;
+    // Numbered, because everything pasted from a clipboard is called image.png.
+    // The extension is the stored one: a .webp was converted on its way in.
+    const base = safeName(ref.name.replace(/\.[a-z0-9]{1,5}$/i, ''));
+    const ordinal = String(files.size + 1).padStart(2, '0');
+    files.set(ref.id, { name: `images/${ordinal}-${base}${ref.type === 'image/png' ? '.png' : '.jpg'}`, data });
+  }
+  return files;
 }

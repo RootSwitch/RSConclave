@@ -38,7 +38,7 @@ const Council = {
            * deliberation that already reached its conclusion below it.
            */
           exportControls(session),
-          el('a', { href: `/api/sessions/${session.id}`, target: '_blank' }, el('button', {}, 'View JSON')),
+          el('a', { href: `/api/sessions/${session.id}?images=1`, target: '_blank' }, el('button', {}, 'View JSON')),
           cloneButton(session),
         ),
         this.buildReconsolidate(session),
@@ -174,6 +174,8 @@ const Council = {
      * question the app could answer while you type.
      */
     const docState = { ids: [] };
+    const attached = newAttachments();
+    const sightEl = el('div', { class: 'row error-text hidden' });
     const promptSizeEl = el('span', { class: 'prompt-size' });
     const fitSummaryEl = el('span', { class: 'muted' });
     const consolidatorFitEl = el('span', { class: 'fit-tag' });
@@ -184,7 +186,8 @@ const Council = {
 
     this.form = { promptEl, consolidatorSel, templateEl, unloadEl, ballotEl, consolidateEl, hideNamesEl: hideNames.box, consolidatorCtxEl,
       consolidatorMaxOutEl, consolidatorReasoningEl, syncConsolidatorCtx, errEl, memberRows: [], modelListEl,
-      promptSizeEl, fitSummaryEl, consolidatorFitEl, fitBtn, docState };
+      promptSizeEl, fitSummaryEl, consolidatorFitEl, fitBtn, docState, attached, sightEl };
+    const attach = imageAttach(attached, { textarea: promptEl, onChange: () => this.refreshFit() });
 
     // Cheap enough to run on every keystroke: the estimate is a length read,
     // and the row loop is as long as the model list.
@@ -236,7 +239,9 @@ const Council = {
         presetDeleteButton(() => this.form.presetSel, 'councils'),
       ),
       promptEl,
-      el('div', { class: 'row' }, promptSizeEl, fitSummaryEl, el('span', { class: 'grow' }), fitBtn),
+      attach.strip,
+      sightEl,
+      el('div', { class: 'row' }, attach.button, promptSizeEl, fitSummaryEl, el('span', { class: 'grow' }), fitBtn),
       documentsFold(docState, () => this.refreshFit()),
       el('label', {}, 'Council members (queried in order, one at a time - ＋ adds the same model again, e.g. at another temperature)'),
       modelListEl,
@@ -304,7 +309,8 @@ const Council = {
     // Every row carries its own fit tag, clones included: a clone shares the
     // model but has its own ctx box, so it can be sized differently.
     const fitEl = el('span', { class: 'fit-tag' });
-    const row = { endpointId, model, realModel, cb, personaInput: persona, tempInput: temp, ctxInput: ctx, maxOutInput: maxOut, reasoningInput: reasoning, fitEl, isClone: !!opts.isClone };
+    const sightEl = el('span', { class: 'fit-tag over' });
+    const row = { endpointId, model, realModel, cb, personaInput: persona, tempInput: temp, ctxInput: ctx, maxOutInput: maxOut, reasoningInput: reasoning, fitEl, sightEl, isClone: !!opts.isClone };
     persona.addEventListener('change', () => this.refreshFit());
     // Typing a bigger window must clear the warning it caused, or the fix
     // looks like it did nothing until the next render.
@@ -336,6 +342,7 @@ const Council = {
         (opts.isClone ? '↳ ' : '') + (profile ? profile.name : modelLabel(endpointId, model))),
       opts.isClone ? null : ctxTag(endpointId, realModel, profile?.params?.num_ctx),
       fitEl,
+      sightEl,
       el('span', { class: 'grow' }),
       persona, temp, ctx, maxOut, reasoning, ...controls);
     this.form.memberRows.push(row);
@@ -352,7 +359,8 @@ const Council = {
   refreshFit() {
     const f = this.form;
     if (!f) return;
-    const needed = estimateTokens(f.promptEl.value) + documentTokens(f.docState.ids);
+    const text = estimateTokens(f.promptEl.value) + documentTokens(f.docState.ids);
+    const needed = text + imagesTokens(f.attached.images);
     f.promptSizeEl.textContent = needed ? `about ${fmtK(needed)} tokens` : '';
     f.promptSizeEl.title = needed
       ? 'Rough estimate at four characters per token. Markdown, code and JSON pack more tokens per character than prose, so treat this as a floor.'
@@ -360,22 +368,36 @@ const Council = {
 
     let checked = 0;
     let short = 0;
+    const blind = []; // checked seats an attached image would fail
     for (const row of f.memberRows) {
       // A seat wearing a persona is sent that persona and its memories on top
       // of the prompt, so it needs more room than a bare one.
       const verdict = fitVerdict(needed + personaTokens(row.personaInput.value),
         App.modelInfo(row.endpointId, row.realModel ?? row.model), row.ctxInput.value);
       renderFitTag(row.fitEl, verdict);
+      const cannotSee = f.attached.images.length > 0 && modelCanSee(row.endpointId, row.model) === false;
+      row.sightEl.textContent = cannotSee ? 'text only' : ''; // short: a row has no room to wrap
+      row.sightEl.title = cannotSee ? 'This model cannot see images. Its server would refuse the prompt with one in it.' : '';
       if (row.cb.checked) {
         checked++;
         if (verdict) short++;
+        if (cannotSee) blind.push(row);
       }
     }
+    f.sightEl.classList.toggle('hidden', !blind.length);
+    f.sightEl.replaceChildren(...(blind.length ? [
+      `${blind.length} of ${checked} checked ${blind.length === 1 ? 'member' : 'members'} cannot see images`,
+      el('button', { class: 'mini', onclick: () => {
+        for (const row of blind) row.cb.checked = false;
+        this.refreshFit();
+      } }, blind.length === 1 ? 'Uncheck it' : 'Uncheck them'),
+    ] : []));
 
     // The consolidator reads the prompt plus every answer. Projected, and
     // only when it is actually going to run.
     const [cEp, cModel] = (f.consolidatorSel.value || '|').split('|');
-    const projected = needed + checked * ASSUMED_REPLY_TOKENS;
+    // It is sent the text only; see joinedPrompts in server/council.ts.
+    const projected = text + checked * ASSUMED_REPLY_TOKENS;
     const consolidatorVerdict = f.consolidateEl.checked
       ? fitVerdict(projected, App.modelInfo(cEp, cModel), f.consolidatorCtxEl.value)
       : null;
@@ -401,7 +423,8 @@ const Council = {
    */
   fitPrompt() {
     const f = this.form;
-    const needed = estimateTokens(f.promptEl.value);
+    const text = estimateTokens(f.promptEl.value);
+    const needed = text + imagesTokens(f.attached.images);
     if (!needed) { f.fitSummaryEl.textContent = '- nothing to fit yet'; return; }
     const rows = f.memberRows.filter((r) => r.cb.checked);
     if (!rows.length) { f.fitSummaryEl.textContent = '- check some members first'; return; }
@@ -429,7 +452,7 @@ const Council = {
     if (f.consolidateEl.checked) {
       const [cEp, cModel] = (f.consolidatorSel.value || '|').split('|');
       raise(f.consolidatorCtxEl, App.modelInfo(cEp, cModel),
-        needed + rows.length * ASSUMED_REPLY_TOKENS + REPLY_HEADROOM_TOKENS, modelLabel(cEp, cModel));
+        text + rows.length * ASSUMED_REPLY_TOKENS + REPLY_HEADROOM_TOKENS, modelLabel(cEp, cModel));
     }
 
     this.refreshFit();
@@ -545,9 +568,10 @@ const Council = {
     };
   },
 
-  /** Clone entry point: same as a preset, but the prompt comes along too. */
-  async applyConfig(config) {
+  /** Clone entry point: same as a preset, but the prompt and its images come along too. */
+  async applyConfig(config, _firstMessage, images = []) {
     await this.form.ready;
+    restoreImages(this.form.attached, images);
     this.applyPreset(config, true);
   },
 
@@ -625,15 +649,23 @@ const Council = {
     if (!config.prompt) { f.errEl.textContent = 'Prompt is empty.'; return; }
     if (!config.members.length) { f.errEl.textContent = 'Select at least one council member.'; return; }
     if (!config.consolidator.model) { f.errEl.textContent = 'Pick a consolidator.'; return; }
-    once('council-start', () => withBoxFree(() => Api.councilStart(config)))
+    let images = [];
+    once('council-start', async () => {
+      images = await takeImages(f.attached);
+      return withBoxFree(() => Api.councilStart(config, images));
+    })
       .then(async (started) => {
-        if (!started) return; // declined stopping the run that was in the way
+        // undefined too when a second click found the first still in flight
+        if (!started) { restoreImages(f.attached, images); return; }
         const { sessionId } = started;
         App.session = await Api.getSession(sessionId);
         this.mount(App.session);
         renderSessionList();
       })
-      .catch((err) => { f.errEl.textContent = err.message; });
+      .catch((err) => {
+        restoreImages(f.attached, images);
+        f.errEl.textContent = err.message;
+      });
   },
 
   /* ---------- cards ---------- */
@@ -731,7 +763,8 @@ const Council = {
             el('span', { class: 'model-name' }, userCount === 1 ? 'Prompt' : `Follow-up ${userCount - 1}`),
             el('span', { class: 'grow' }),
             copyButton(() => entry.text)),
-          el('div', { class: 'card-body' }, entry.text)));
+          el('div', { class: 'card-body' }, entry.text),
+          entryImages(session.id, entry)));
       } else {
         this.cardsWrap.append(this.buildEntryCard(session, entry, generating));
       }
@@ -859,23 +892,45 @@ const Council = {
     const draftKey = `council-followup:${session.id}`;
     const ta = keepDraft(draftKey,
       el('textarea', { rows: 3, placeholder: 'Ask the council a follow-up - each member answers with its own previous response as context… (Enter to ask, Shift+Enter for a newline)' }));
-    const ask = () => {
+    const attached = attachmentsFor(draftKey);
+    const blind = () => session.config.members.filter((m) => modelCanSee(m.endpointId, m.model) === false).map((m) => m.model);
+    const attach = imageAttach(attached, {
+      textarea: ta,
+      refuse: () => {
+        const names = [...new Set(blind())];
+        return names.length ? `${names.join(', ')} cannot see images, and every member is asked.` : null;
+      },
+    });
+    const ask = () => once('council-followup', async () => {
       const p = ta.value.trim();
-      if (!p) return;
+      if (!p) {
+        if (attached.images.length || attached.pending) {
+          attached.error = 'Ask something about the image first.';
+          attached.render();
+        }
+        return;
+      }
+      let images;
+      try { images = await takeImages(attached); } catch { return; } // it says why beside the image
       ta.value = '';
       clearDraft(draftKey);
-      once('council-followup', () => Api.councilFollowup(session.id, p)).catch((e) => {
+      try {
+        await Api.councilFollowup(session.id, p, images);
+      } catch (e) {
         ta.value = p; // failed ask: give the text back
         drafts.set(draftKey, p);
+        restoreImages(attached, images);
         alert(e.message);
-      });
-    };
+      }
+    });
     onEnterSend(ta, ask);
     this.followupWrap.append(el('div', { class: 'setup-band' },
       el('label', {}, 'Follow-up round'),
       ta,
+      attach.strip,
       el('div', { class: 'row' },
         el('button', { class: 'primary', onclick: ask }, 'Ask all members'),
+        attach.button,
       ),
     ));
   },

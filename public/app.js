@@ -508,10 +508,10 @@ function stripThinkText(text) {
  * when there is no measurement to build on - a chat with no turns yet is the
  * setup form's business, not this one.
  */
-function chatTurnProjection(session, draftText) {
+function chatTurnProjection(session, draftText, images) {
   const st = App.runState;
   if (!App.isActiveSession() || st.contextTokens === undefined || !st.contextWindow) return null;
-  const draft = estimateTokens(draftText);
+  const draft = estimateTokens(draftText) + imagesTokens(images);
   // The last turn's measurement covers everything up to and including your
   // message; the answer it produced is carried by the NEXT turn, not that one.
   const last = session.entries.at(-1);
@@ -1399,10 +1399,11 @@ async function cloneSession(sessionId) {
    * and the analogue of the council prompt. Later turns belong to the
    * conversation that already happened, not to a new one being set up.
    */
-  const firstMessage = view === 'chat'
-    ? (session.entries?.find((e) => e.kind === 'user')?.text ?? session.config?.message)
-    : undefined;
-  await target.applyConfig(session.config, firstMessage);
+  const asked = session.entries?.find((e) => e.kind === 'user');
+  const firstMessage = view === 'chat' ? (asked?.text ?? session.config?.message) : undefined;
+  // The images come along as if attached again here: the clone will have its
+  // own copies, and goes on working after this session is deleted.
+  await target.applyConfig(session.config, firstMessage, await imagesFromEntry(sessionId, asked));
 }
 
 function cloneButton(session) {
@@ -2735,6 +2736,8 @@ const PrintView = {
         ? '(empty)'
         : '(nothing but reasoning - this turn stopped before writing an answer; tick reasoning to see it)'));
     }
+    const pictures = entryImages(this.session.id, e);
+    if (pictures) body.append(pictures);
     section.append(
       el('div', { class: 'print-entry-head' },
         include,

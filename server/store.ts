@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ImageRef, NewImage } from './types.ts';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const DATA_DIR = process.env.RSCONCLAVE_DATA ?? path.join(ROOT, 'data');
@@ -158,6 +159,72 @@ export function loadSession<T>(username: string, id: string): T | null {
 export function deleteSession(username: string, id: string): void {
   try {
     fs.unlinkSync(sessionFile(username, id));
+  } catch {}
+  // After the session, never before: a failure in between leaves images nobody
+  // can reach rather than a conversation with its images gone.
+  removeImages(username, id);
+}
+
+// --- images attached to a session's messages ---
+
+/*
+ * users/<name>/images/<session id>/<image id>.png - one folder per session.
+ *
+ * Each session owns its own copies, so a fork copies the files rather than
+ * pointing at the original's. Sharing them would mean that deleting a session
+ * either breaks its forks or has to read every other session first to find out
+ * whether it may delete anything. This way "delete the session" deletes its
+ * images, with nothing to work out.
+ */
+function imageDir(username: string, sessionId: string): string {
+  if (!/^[a-z0-9-]+$/.test(sessionId)) throw new Error('bad session id');
+  return path.join(userDir(username), 'images', sessionId);
+}
+
+const IMAGE_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg' } as const;
+
+/** Store images for a session and return what its transcript should hold. */
+export function saveImages(username: string, sessionId: string, images: NewImage[]): ImageRef[] {
+  if (!images.length) return [];
+  const dir = imageDir(username, sessionId);
+  fs.mkdirSync(dir, { recursive: true });
+  return images.map((image) => {
+    const id = newId();
+    // 'wx' refuses to overwrite, so an id collision is an error, not a lost image.
+    fs.writeFileSync(path.join(dir, id + IMAGE_EXT[image.type]), image.data, { flag: 'wx' });
+    return { id, type: image.type, name: image.name, width: image.width, height: image.height, bytes: image.data.length };
+  });
+}
+
+/** One stored image, or null when its file is gone. */
+export function loadImage(username: string, sessionId: string, imageId: string): { type: ImageRef['type']; data: Buffer } | null {
+  if (!/^[a-z0-9-]+$/.test(imageId)) return null;
+  const dir = imageDir(username, sessionId);
+  for (const [type, ext] of Object.entries(IMAGE_EXT)) {
+    try {
+      return { type: type as ImageRef['type'], data: fs.readFileSync(path.join(dir, imageId + ext)) };
+    } catch {}
+  }
+  return null;
+}
+
+/** Give another session its own copies, under the same ids. */
+export function copyImages(username: string, fromSession: string, toSession: string, images: ImageRef[]): void {
+  if (!images.length) return;
+  const from = imageDir(username, fromSession);
+  const to = imageDir(username, toSession);
+  fs.mkdirSync(to, { recursive: true });
+  for (const image of images) {
+    const file = image.id + IMAGE_EXT[image.type];
+    // A file already missing from the original is missing from the copy too:
+    // the transcript shows a placeholder for it, which is no reason to refuse.
+    try { fs.copyFileSync(path.join(from, file), path.join(to, file)); } catch {}
+  }
+}
+
+function removeImages(username: string, sessionId: string): void {
+  try {
+    fs.rmSync(imageDir(username, sessionId), { recursive: true, force: true });
   } catch {}
 }
 

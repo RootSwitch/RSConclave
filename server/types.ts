@@ -231,6 +231,31 @@ export interface EntryStats {
   evalDurationMs?: number;
 }
 
+/**
+ * An image attached to a user turn: what the transcript holds, never the
+ * image itself. The bytes are a file beside the session (see store.ts). An
+ * entry is written whole on every save, sent whole to every open tab, and read
+ * whole to list or search the sidebar, so megabytes of base64 in it would be
+ * paid for again on each of those.
+ */
+export interface ImageRef {
+  id: string;
+  type: 'image/png' | 'image/jpeg';
+  name: string; // as it was called on your machine; shown and exported, never sent to a model
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+/** An image that has been checked but not stored yet. */
+export interface NewImage {
+  type: ImageRef['type'];
+  name: string;
+  width: number;
+  height: number;
+  data: Buffer;
+}
+
 export interface TranscriptEntry {
   id: string;
   ts: string;
@@ -253,6 +278,7 @@ export interface TranscriptEntry {
    */
   namesHidden?: boolean;
   text: string;
+  images?: ImageRef[]; // user turns only
   error?: string;
   stats?: EntryStats;
   // The model stopped because it hit its token limit, not because it finished.
@@ -366,6 +392,16 @@ export interface RunState {
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
+  images?: ChatImage[];
+}
+
+/**
+ * `data` is base64, and is filled in by the engine as the message goes out.
+ * The prompt builders only place the reference, so building a prompt to
+ * measure it never reads a file.
+ */
+export interface ChatImage extends ImageRef {
+  data?: string;
 }
 
 export interface StreamResult {

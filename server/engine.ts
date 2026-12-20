@@ -9,11 +9,13 @@
 import type {
   AppConfig,
   ChatConfig,
+  ChatMessage,
   CouncilConfig,
   CouncilMember,
   Document,
   Endpoint,
   MemoryEntry,
+  NewImage,
   Persona,
   PipelineConfig,
   RoundtableConfig,
@@ -35,6 +37,7 @@ import { fillTemplate, renderSourceText, renderTranscriptText, stripThink } from
 import { estimateMessages, OLLAMA_DEFAULT_NUM_CTX } from './tokens.ts';
 import { broadcast } from './sse.ts';
 import { InputError } from './errors.ts';
+import { canSee } from './images.ts';
 
 interface Active {
   owner: string;
@@ -317,6 +320,70 @@ function takeover(username: string): void {
   }
 }
 
+// ---------------- Images ----------------
+
+/**
+ * Refuse an image before anything is stored, when a seat it would go to
+ * cannot see.
+ *
+ * Ollama fails the whole request if a text-only model is handed an image
+ * ("image input is not supported"), so the turn was never going to work. Said
+ * here, the message is still in its box with the image beside it. Said by the
+ * server mid-run, it is an error bubble under a message already sent, or a
+ * council that fails one seat at a time.
+ *
+ * Only for a model known not to: a server that does not say is left to answer
+ * for itself.
+ */
+export async function requireSight(
+  seats: Array<{ endpointId: string; model: string }>,
+  refusal: (blind: string[]) => string,
+  session?: Session,
+): Promise<void> {
+  const unique = [...new Map(seats.map((s) => [`${s.endpointId}|${s.model}`, s])).values()];
+  const blind = await Promise.all(unique.map(async (s) => {
+    let ep: Endpoint;
+    // A seat whose endpoint is gone fails its own turn and says so there. It
+    // is not a reason to refuse the others here.
+    try { ep = endpointById(s.endpointId, session); } catch { return null; }
+    return canSee(await getModelInfo(ep, s.model)) === false ? s.model : null;
+  }));
+  const names = blind.filter((name) => name !== null);
+  if (names.length) throw new InputError(refusal(names));
+}
+
+/** The same, for the members of a council. */
+export function requireCouncilSight(members: CouncilMember[], session?: Session): Promise<void> {
+  return requireSight(members, (blind) =>
+    `${blind.join(', ')} cannot see images. ${session
+      ? 'Ask without the image, or clone this council without '
+      : 'Remove the image, or uncheck '}${blind.length === 1 ? 'that member' : 'those members'}.`, session);
+}
+
+/** Fill in the bytes of every image as the messages go out. */
+function withImageData(a: Active, messages: ChatMessage[]): ChatMessage[] {
+  return messages.map((m) => {
+    if (!m.images?.length) return m;
+    let missing = 0;
+    const images = [];
+    for (const image of m.images) {
+      const stored = store.loadImage(a.owner, a.session.id, image.id);
+      if (stored) images.push({ ...image, type: stored.type, data: stored.data.toString('base64') });
+      else missing++;
+    }
+    /*
+     * A file that has gone (a backup restored without its images folder, a
+     * session imported without them) does not end the conversation. The
+     * transcript shows a placeholder where the picture was, and the model is
+     * told, so it does not guess at what "this" referred to.
+     */
+    const content = missing
+      ? `${m.content}\n\n(${missing === 1 ? 'An image' : `${missing} images`} attached here can no longer be shown.)`
+      : m.content;
+    return { role: m.role, content, ...(images.length ? { images } : {}) };
+  });
+}
+
 /** Stream one model turn into a new transcript entry. Returns the entry. */
 async function runTurn(a: Active, opts: {
   member: CouncilMember;
@@ -423,10 +490,19 @@ async function runTurn(a: Active, opts: {
   const baseText = opts.appendTo ? opts.appendTo.text : '';
   a.liveEntryId = entry.id;
   try {
+    /*
+     * The second half of requireSight, for a conversation that already holds
+     * an image: the model was re-created without its image file, or the
+     * session was imported to a box whose copy never had one. Answering
+     * without the image would look like an answer about it.
+     */
+    if (opts.messages.some((m) => m.images?.length) && canSee(info) === false) {
+      throw new Error(`${opts.member.model} cannot see images, and this conversation has one`);
+    }
     const result = await streamChat({
       endpoint: ep,
       model: opts.member.model,
-      messages: opts.messages,
+      messages: withImageData(a, opts.messages),
       params,
       signal: a.abort.signal,
       onFirstToken: () => {
@@ -519,7 +595,7 @@ function makeTitle(text: string): string {
 
 // ---------------- Council ----------------
 
-export function startCouncil(username: string, config: CouncilConfig): string {
+export function startCouncil(username: string, config: CouncilConfig, images: NewImage[] = []): string {
   assertIdle(username);
   // Validate BEFORE displacing anything. takeover() clears another user's
   // parked run, so a request that then threw on its own bad config destroyed
@@ -527,10 +603,13 @@ export function startCouncil(username: string, config: CouncilConfig): string {
   if (!config?.members?.length) throw new InputError('no council members selected');
   if (!config.consolidator?.model) throw new InputError('no consolidator selected');
   if (typeof config.prompt !== 'string' || !config.prompt.trim()) throw new InputError('prompt is empty');
+  // Also before: a full disk fails here, with nobody's run displaced yet.
+  const id = store.newId();
+  const stored = store.saveImages(username, id, images);
   releaseActive(username);
   takeover(username);
   const session: Session = {
-    id: store.newId(),
+    id,
     mode: 'council',
     title: 'Council: ' + makeTitle(config.prompt),
     createdAt: new Date().toISOString(),
@@ -549,7 +628,7 @@ export function startCouncil(username: string, config: CouncilConfig): string {
     phase: 'generating',
     waitingFirstToken: false,
   };
-  addEntry({ kind: 'user', speaker: 'User', text: config.prompt });
+  addEntry({ kind: 'user', speaker: 'User', text: config.prompt, ...(stored.length ? { images: stored } : {}) });
   launch(runCouncil);
   return session.id;
 }
@@ -703,15 +782,16 @@ export function consolidate(
 }
 
 /** Follow-up round: every member answers a new prompt with their own history as context. */
-export function councilFollowup(username: string, sessionId: string, prompt: string): void {
+export function councilFollowup(username: string, sessionId: string, prompt: string, images: NewImage[] = []): void {
   assertIdle(username);
   if (!prompt?.trim()) throw new InputError('follow-up prompt is empty');
   const a = requireSession(username, sessionId);
   if (a.session.mode !== 'council') throw new InputError('not a council session');
+  const stored = store.saveImages(username, a.session.id, images);
   a.phase = 'generating';
   a.session.status = 'active';
   a.pauseRequested = false;
-  addEntry({ kind: 'user', speaker: 'User', text: prompt.trim() });
+  addEntry({ kind: 'user', speaker: 'User', text: prompt.trim(), ...(stored.length ? { images: stored } : {}) });
   launch(runCouncil);
 }
 
@@ -1149,12 +1229,13 @@ export function startChat(username: string, config: ChatConfig): string {
 }
 
 /** Append the user's message and immediately generate a reply. */
-export function chatSend(username: string, text: string): void {
+export function chatSend(username: string, text: string, images: NewImage[] = []): void {
   const a = assertOwn(username);
   if (a.session.mode !== 'chat') throw new InputError('not a chat session');
   if (a.phase === 'generating') throw new InputError('a generation is already running', 409);
   if (!text?.trim()) throw new InputError('message is empty');
-  addEntry({ kind: 'user', speaker: 'You', text: text.trim() });
+  const stored = store.saveImages(username, a.session.id, images);
+  addEntry({ kind: 'user', speaker: 'You', text: text.trim(), ...(stored.length ? { images: stored } : {}) });
   // first message names the session, so the sidebar is readable
   if (a.session.entries.filter((e) => e.kind === 'user').length === 1) {
     setTitle('Chat: ' + makeTitle(text));
@@ -1364,6 +1445,7 @@ export function forkSession(username: string, sessionId: string, entryId: string
   copy.entries = copy.entries.map((e) => ({ ...e, id: store.newId() }));
   copy.status = 'paused';
   copy.forkedFrom = { sessionId: source.id, entryId, title: source.title };
+  store.copyImages(username, source.id, copy.id, copy.entries.flatMap((e) => e.images ?? []));
   store.saveSession(username, copy);
   // Hand it back as the live run: forking is something you do in order to keep
   // going, so making it active saves a Resume click.
@@ -1398,6 +1480,7 @@ export function forkAnswerToChat(username: string, sessionId: string, entryId: s
     forkedFrom: { sessionId: source.id, entryId, title: source.title },
   };
   if (source.tags?.length) session.tags = [...source.tags];
+  store.copyImages(username, source.id, session.id, entries.flatMap((e) => e.images ?? []));
   store.saveSession(username, session);
   return resumeSession(username, session.id);
 }

@@ -2,6 +2,7 @@
 import type { ChatConfig, ChatMessage, CouncilConfig, CouncilMember, Document, Persona, Session, TranscriptEntry } from './types.ts';
 import { InputError } from './errors.ts';
 import { incompleteNote, isFinishedTurn, stripThink } from './text.ts';
+import { withImageNote } from './images.ts';
 import { ballotInstruction } from './vote.ts';
 import { renderMemoryLayer } from './memory.ts';
 import { renderDocumentsLayer } from './documents.ts';
@@ -124,9 +125,17 @@ export function buildConsolidatorPrompt(
   );
 }
 
-/** All user prompts (original + follow-ups) joined, for the consolidator's {{PROMPT}}. */
+/**
+ * All user prompts (original + follow-ups) joined, for the consolidator's {{PROMPT}}.
+ *
+ * The consolidator is not sent the images, whether or not it could see them.
+ * Its job is to weigh the answers, and one that looks for itself answers the
+ * question a second time instead. It is told there were some, or members
+ * describing a picture read as members inventing one.
+ */
 export function joinedPrompts(entries: TranscriptEntry[]): string {
-  const prompts = entries.filter((e) => e.kind === 'user').map((e) => e.text.trim());
+  const prompts = entries.filter((e) => e.kind === 'user')
+    .map((e) => withImageNote(e.text.trim(), e.images, ', which every member was shown and you are not'));
   if (prompts.length <= 1) return prompts[0] ?? '';
   return prompts[0] + prompts.slice(1).map((p) => `\n\nFOLLOW-UP:\n${p}`).join('');
 }
@@ -157,7 +166,7 @@ export function buildMemberHistory(
   for (const e of entries) {
     if (e.kind === 'user') {
       flush();
-      msgs.push({ role: 'user', content: e.text });
+      msgs.push({ role: 'user', content: e.text, ...(e.images?.length ? { images: [...e.images] } : {}) });
     } else if (e.kind === 'participant' && e.memberIndex === memberIndex && isFinishedTurn(e)) {
       pendingResponse = e.text; // last one in the round wins (reruns)
     }
@@ -237,7 +246,10 @@ export function memberChat(
   for (const e of entries.slice(0, cut + 1)) {
     if (e.kind === 'user') {
       flush();
-      out.push({ id: newId(), ts: e.ts, kind: 'user', speaker: 'You', text: e.text });
+      out.push({
+        id: newId(), ts: e.ts, kind: 'user', speaker: 'You', text: e.text,
+        ...(e.images?.length ? { images: [...e.images] } : {}),
+      });
     } else if (e.kind === 'participant' && e.memberIndex === seat && (e === target || isFinishedTurn(e))) {
       pending = e; // last one in the round wins, as in buildMemberHistory
     }

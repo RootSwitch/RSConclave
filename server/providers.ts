@@ -367,11 +367,40 @@ export function makeThinkNormalizer(push: (delta: string) => void): {
   };
 }
 
+/*
+ * The two ways a message carries an image. Built field by field rather than
+ * passed through: a ChatMessage's images also hold the file's name, which no
+ * server needs and which is not ours to send.
+ *
+ * A message without images is sent exactly as it always was, plain string
+ * content included, so nothing changes for a server that has never heard of
+ * content parts.
+ */
+export function toOllamaMessages(messages: ChatMessage[]): Array<Record<string, unknown>> {
+  return messages.map((m) => ({
+    role: m.role,
+    content: m.content,
+    ...(m.images?.length ? { images: m.images.map((i) => i.data ?? '') } : {}),
+  }));
+}
+
+export function toOpenAiMessages(messages: ChatMessage[]): Array<Record<string, unknown>> {
+  return messages.map((m) => ({
+    role: m.role,
+    content: m.images?.length
+      ? [
+          { type: 'text', text: m.content },
+          ...m.images.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.type};base64,${i.data ?? ''}` } })),
+        ]
+      : m.content,
+  }));
+}
+
 async function streamOllama(args: StreamChatArgs): Promise<StreamResult> {
   const base = args.endpoint.baseUrl.replace(/\/+$/, '');
   const body: Record<string, unknown> = {
     model: args.model,
-    messages: args.messages,
+    messages: toOllamaMessages(args.messages),
     stream: true,
     options: buildOptions(args.params),
   };
@@ -456,7 +485,7 @@ async function streamOpenAi(args: StreamChatArgs): Promise<StreamResult> {
   const base = args.endpoint.baseUrl.replace(/\/+$/, '');
   const body: Record<string, unknown> = {
     model: args.model,
-    messages: args.messages,
+    messages: toOpenAiMessages(args.messages),
     stream: true,
   };
   if (args.params?.temperature !== undefined) body.temperature = args.params.temperature;

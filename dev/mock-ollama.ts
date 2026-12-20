@@ -5,7 +5,10 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 
 const PORT = Number(process.env.MOCK_PORT ?? 11435);
-const MODELS = ['mock-sage:30b', 'mock-scribe:13b', 'mock-jester:7b', 'mock-cutoff:7b', 'mock-looper:7b'];
+const MODELS = ['mock-sage:30b', 'mock-scribe:13b', 'mock-jester:7b', 'mock-cutoff:7b', 'mock-looper:7b', 'mock-oracle:12b'];
+// The two that report the vision capability. The others refuse an image the
+// way Ollama does, so a seat that cannot see can be tried here too.
+const SEEING = ['mock-sage:30b', 'mock-oracle:12b'];
 
 /*
  * mock-looper's material: the README's own vocabulary, so the loop it writes
@@ -43,6 +46,7 @@ const server = http.createServer(async (req, res) => {
       // mock-sage has a tiny Modelfile num_ctx to exercise the truncation warning
       parameters: model.startsWith('mock-sage') ? 'num_ctx 2048\nstop "<|end|>"' : 'stop "<|end|>"',
       model_info: { 'general.architecture': 'mock', 'mock.context_length': 8192 },
+      capabilities: SEEING.includes(model) ? ['completion', 'vision'] : ['completion'],
     }));
     return;
   }
@@ -59,6 +63,12 @@ const server = http.createServer(async (req, res) => {
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const model: string = body.model ?? 'unknown';
     const numPredict: number = Number(body.options?.num_predict ?? 0) || 0;
+    const images: string[] = (body.messages ?? []).flatMap((m: any) => m.images ?? []);
+    if (images.length && !SEEING.includes(model)) {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'image input is not supported - hint: if this is unexpected, you may need to provide the mmproj' }));
+      return;
+    }
     res.writeHead(200, { 'content-type': 'application/x-ndjson' });
 
     let aborted = false;
@@ -94,7 +104,15 @@ const server = http.createServer(async (req, res) => {
     // Two reasoning shapes on purpose: mock-sage puts <think> INLINE in
     // content (older templates); mock-scribe streams a SEPARATE thinking
     // field first (modern Ollama). Both must land in the same place.
+    // It cannot see, but it can say what reached it, which is what a check of
+    // the attachment path needs: how many, what they really are, and how big.
+    const seen = images.map((data) => {
+      const b = Buffer.from(data, 'base64');
+      const kind = b.toString('latin1', 1, 4) === 'PNG' ? 'PNG' : b[0] === 0xff && b[1] === 0xd8 ? 'JPEG' : 'something that is not an image';
+      return `a ${kind} of ${b.length} bytes`;
+    });
     const text = (model.startsWith('mock-sage') ? '<think> pondering the imponderable… </think> ' : '') +
+      (seen.length ? `I was shown ${seen.length} (${seen.join(', ')}). ` : '') +
       LOREM.replaceAll('{model}', model);
     const words = text.split(' ');
     let count = 0;

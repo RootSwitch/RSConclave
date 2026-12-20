@@ -1,6 +1,7 @@
 // Minimal method+path router with JSON body handling.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { InputError } from './errors.ts';
+import { MAX_IMAGE_BYTES, MAX_IMAGES } from './images.ts';
 
 export type Handler = (
   req: IncomingMessage,
@@ -34,8 +35,15 @@ export function route(method: string, pattern: string, handler: Handler): void {
 const MAX_BODY = 1024 * 1024;
 /** Public, unauthenticated routes: enough for a username and a password. */
 export const SMALL_BODY = 4 * 1024;
-/** Session import, the one route that legitimately carries a large document. */
+/** The document library, which is saved whole. */
 export const BIG_BODY = 10 * 1024 * 1024;
+/** A message with every image it may carry, each a third bigger as base64. */
+export const IMAGE_BODY = MAX_BODY + Math.ceil((MAX_IMAGES * MAX_IMAGE_BYTES * 4) / 3);
+/**
+ * A whole session with its images inline. Larger than one message because it
+ * holds every message's, and still held in memory, so not without a limit.
+ */
+export const SESSION_BODY = 128 * 1024 * 1024;
 
 /**
  * What a person sees when a request is over its cap. For anything typed or
@@ -103,6 +111,20 @@ export function readJsonBody(req: IncomingMessage, max = MAX_BODY): Promise<any>
     });
     req.on('error', reject);
   });
+}
+
+/**
+ * A body that may carry images beside its text.
+ *
+ * The images raise the cap, not the text: what is left once they are set aside
+ * still has to fit in the ordinary one, or attaching a thumbnail would be the
+ * way to paste a 50 MB prompt. Returned apart, so a caller cannot store the
+ * base64 by keeping the body it was given.
+ */
+export async function readMessageBody(req: IncomingMessage): Promise<{ body: any; images: unknown }> {
+  const { images, ...body } = await readJsonBody(req, IMAGE_BODY);
+  if (Buffer.byteLength(JSON.stringify(body)) > MAX_BODY) throw new HttpError(413, tooLargeMessage(MAX_BODY));
+  return { body, images };
 }
 
 export function sendJson(res: ServerResponse, status: number, obj: unknown): void {

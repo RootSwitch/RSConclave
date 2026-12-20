@@ -46,6 +46,10 @@ export function buildChatMessages(
     const last = messages[messages.length - 1];
     if (last && last.role === role) last.content += '\n\n' + text;
     else messages.push({ role, content: text });
+    if (e.images?.length) {
+      const message = messages[messages.length - 1];
+      message.images = [...(message.images ?? []), ...e.images];
+    }
   }
   return messages;
 }
